@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// sd_native: an SD card in SD mode on four data lines, 512-byte blocks one
-// at a time, with the same port towards vc707_media as sd_card (the SPI
-// driver) has.
+// sd_native: an SD card in SD mode on four data lines, 512-byte blocks, one
+// or a run of up to 32 a transfer, with the port towards vc707_media that
+// sd_card (the SPI driver) has, and a block count.
 //
 // The bits are moved by the OpenCores SD controller's engines in
 // rtl/vc707/sdhost/ (LGPL): sd_cmd_serial_host sends a command and takes
@@ -22,7 +22,11 @@
 //   then at the fast clock (clk / (2 * FAST_DIV), 15 MHz from 60: default
 //   speed, no CMD6 switch):
 //     CMD17  read one block           CMD24  write one block
-//     CMD12  after a transfer that failed, to get the card back
+//     CMD18  read blocks              CMD25  write blocks
+//     CMD12  ends CMD18 and CMD25 (the card sends, or waits for, blocks
+//            until it comes), and gets the card back after any transfer
+//            that failed; the card may then be busy (DAT0 low) while it
+//            programs, and nothing more is sent until it is not
 //
 // The SD clock runs all the time. The engines advance on the tick that
 // makes the pin fall, so the host's bits change as the clock falls and the
@@ -30,11 +34,14 @@
 // clock falls, are registered at the pad and taken a whole clock later.
 //
 // The port (see sd_card.sv): ready_o / fail_o after the start-up;
-// start_i with we_i and lba_i begins a transfer; a read's bytes come on
-// rd_data_o with rd_valid_o, four clk cycles apart within a word; a
-// write's bytes are fetched ahead by index, wr_data_i being byte wr_idx_o
-// within four cycles of wr_idx_o changing; done_o ends it, with err_o for
-// no or a bad response, a CRC error either way, or a time-out.
+// start_i with we_i, lba_i and count_i (blocks, 1 to 32) begins a
+// transfer; a read's bytes come on rd_data_o with rd_valid_o, four clk
+// cycles apart within a word, block after block; a write's bytes are
+// fetched ahead by index, wr_data_i being byte wr_idx_o of the whole
+// transfer within four cycles of wr_idx_o changing; done_o ends it, with
+// err_o for no or a bad response, a CRC error either way, a block the
+// card refused, or a time-out. After an error the caller cannot tell how
+// many blocks went: it repeats the transfer.
 
 module sd_native #(
   parameter int CLK_HZ   = 60_000_000,
@@ -58,11 +65,12 @@ module sd_native #(
   input  logic        start_i,
   input  logic        we_i,
   input  logic [31:0] lba_i,
+  input  logic [5:0]  count_i,
   output logic        done_o,
   output logic        err_o,
   output logic [7:0]  rd_data_o,
   output logic        rd_valid_o,
-  output logic [8:0]  wr_idx_o,
+  output logic [13:0] wr_idx_o,
   input  logic [7:0]  wr_data_i
 );
 
@@ -115,9 +123,10 @@ module sd_native #(
   logic        d_rd, d_we, d_finish, d_crc_ok, d_busy;
   logic [1:0]  d_start;                    // 01 write, 10 read, 11 abort
   logic        bus4;
+  logic [5:0]  count;                      // the transfer's blocks
   logic [31:0] d_wait;
+  logic        d_card_busy;                // DAT0 is low
   /* verilator lint_off UNUSEDSIGNAL */
-  logic        d_card_busy;
   logic [15:0] d_cnt;
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -125,7 +134,7 @@ module sd_native #(
     .sd_clk(clk), .sd_ce(ce), .sd_ce_n(ce_n), .rst(rst),
     .data_in(d_in), .rd(d_rd), .data_out(d_out), .we(d_we),
     .DAT_oe_o(sd_dat_oe_o), .DAT_dat_o(sd_dat_o), .DAT_dat_i(dat_q),
-    .blksize(12'd512), .bus_4bit(bus4), .blkcnt(16'd1), .blk_go(1'b1), .start(d_start),
+    .blksize(12'd512), .bus_4bit(bus4), .blkcnt({10'd0, count}), .blk_go(1'b1), .start(d_start),
     .byte_alignment(2'd0), .timeout_i(DATA_TMO),
     .sd_data_busy(d_card_busy), .busy(d_busy), .crc_ok(d_crc_ok), .finish_o(d_finish),
     .wait_reg_o(d_wait), .transf_cnt_o(d_cnt));
@@ -170,7 +179,7 @@ module sd_native #(
           tx_next  <= {tx_next[23:0], wr_data_i};
           tx_byte  <= tx_byte + 3'd1;
           tx_wait  <= '0;
-          wr_idx_o <= wr_idx_o + 9'd1;
+          wr_idx_o <= wr_idx_o + 14'd1;
         end
       end
     end
@@ -179,7 +188,7 @@ module sd_native #(
   // -------------------------------------------------------- the sequencer --
   typedef enum logic [4:0] {
     Q_UP, Q_CMD0, Q_CMD8, Q_CMD55, Q_ACMD41, Q_CMD2, Q_CMD3, Q_CMD7, Q_CMD55B, Q_ACMD6, Q_CMD16,
-    Q_IDLE, Q_RD, Q_WR, Q_WR_DATA, Q_XFER, Q_DROP, Q_CMD12, Q_DONE, Q_FAIL
+    Q_IDLE, Q_RD, Q_WR, Q_WR_DATA, Q_XFER, Q_DROP, Q_CMD12, Q_STOPPED, Q_DONE, Q_FAIL
   } qstate_t;
   typedef enum logic [1:0] {P_GO, P_RUN, P_END, P_PAUSE} phase_t;
 
@@ -188,7 +197,9 @@ module sd_native #(
   logic [15:0] pause;                      // SD clocks before the next state
   logic        responded, resp_ok;
   logic [31:0] resp;                       // a short response's 32 bits
-  logic        v2, ccs, op_err, is_wr;
+  logic        v2, ccs, op_err, is_wr, multi;
+  logic [31:0] busy_cnt;                   // SD clocks waited for the card after CMD12
+  logic [4:0]  free_cnt;                   // ... of them the last with DAT0 high
   logic [15:0] rca;
   logic [11:0] tries;
   logic [3:0]  restarts;
@@ -211,8 +222,8 @@ module sd_native #(
       Q_CMD55B: begin idx = 6'd55; arg = {rca, 16'd0}; end
       Q_ACMD6:  begin idx = 6'd6;  arg = 32'd2; end
       Q_CMD16:  begin idx = 6'd16; arg = 32'd512; end
-      Q_RD:     begin idx = 6'd17; arg = addr; setting = 3'b101; end
-      Q_WR:     begin idx = 6'd24; arg = addr; end
+      Q_RD:     begin idx = multi ? 6'd18 : 6'd17; arg = addr; setting = 3'b101; end
+      Q_WR:     begin idx = multi ? 6'd25 : 6'd24; arg = addr; end
       Q_CMD12:  begin idx = 6'd12; end
       default:  ;
     endcase
@@ -236,7 +247,8 @@ module sd_native #(
       c_start <= 1'b0; d_start <= 2'b00; bus4 <= 1'b0; fast <= 1'b0;
       ready_o <= 1'b0; fail_o <= 1'b0; err_o <= 1'b0; op_err <= 1'b0;
       responded <= 1'b0; resp_ok <= 1'b0; resp <= '0; v2 <= 1'b0; ccs <= 1'b0; rca <= '0;
-      tries <= '0; restarts <= '0; addr <= '0; is_wr <= 1'b0;
+      tries <= '0; restarts <= '0; addr <= '0; is_wr <= 1'b0; multi <= 1'b0; count <= 6'd1;
+      busy_cnt <= '0; free_cnt <= '0;
     end else begin
       case (ph)
         // a pause, counted in SD clocks
@@ -254,6 +266,7 @@ module sd_native #(
               if (start_i) begin
               addr <= ccs ? lba_i : {lba_i[22:0], 9'd0};
               op_err <= 1'b0; tx_clr <= 1'b1; is_wr <= we_i;
+              count <= count_i == 6'd0 ? 6'd1 : count_i; multi <= count_i > 6'd1;
               if (we_i) next(Q_WR, 16'd8);             // (the first word is fetched meanwhile)
               else begin d_start <= 2'b10; next(Q_RD, 16'd4); end
               end
@@ -266,10 +279,19 @@ module sd_native #(
               if ((!is_wr && !d_crc_ok) || d_wait >= DATA_TMO) op_err <= 1'b1;
               qs <= Q_DROP;
             end
-            // the data engine back to idle; a failed transfer is followed by CMD12
+            // the data engine back to idle; a run of blocks, or a failed transfer,
+            // is followed by CMD12
             Q_DROP: begin
               d_start <= d_finish || !d_busy ? 2'b00 : 2'b11;
-              if (ce && !d_busy && !d_finish && d_start == 2'b00) next(op_err ? Q_CMD12 : Q_DONE, 16'd16);
+              if (ce && !d_busy && !d_finish && d_start == 2'b00)
+                next(op_err || multi ? Q_CMD12 : Q_DONE, multi && !is_wr ? 16'd2 : 16'd16);
+            end
+            // after CMD12: until DAT0 has been high for 16 clocks together
+            Q_STOPPED: if (ce) begin
+              busy_cnt <= busy_cnt + 32'd1;
+              free_cnt <= d_card_busy ? '0 : free_cnt + 5'd1;
+              if (free_cnt == 5'd16) qs <= Q_DONE;
+              else if (busy_cnt >= DATA_TMO) begin op_err <= 1'b1; qs <= Q_DONE; end
             end
             Q_DONE: begin done_o <= 1'b1; err_o <= op_err; qs <= Q_IDLE; end
             Q_FAIL: fail_o <= 1'b1;
@@ -320,7 +342,7 @@ module sd_native #(
               if (good && resp[31:26] == '0 && resp[24:19] == '0) next(Q_WR_DATA, 16'd2);
               else begin op_err <= 1'b1; next(Q_DONE, 16'd16); end
             end
-            Q_CMD12:  next(Q_DONE, 16'd64);
+            Q_CMD12:  begin busy_cnt <= '0; free_cnt <= '0; next(Q_STOPPED, 16'd4); end
             default:  next(Q_FAIL, 16'd0);
           endcase
         end

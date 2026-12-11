@@ -37,9 +37,11 @@
 // fails on is tried three times, then reads as zeros or is dropped;
 // error_o stays up from then on.
 //
-// One block at a time (CMD17/CMD24), at a 15 MHz card clock: in SD mode on
-// four data lines (NATIVE = 1, sd_native over the engines in sdhost/), or
-// in SPI mode (NATIVE = 0, sd_card), about 1 MB/s.
+// At a 15 MHz card clock: in SD mode on four data lines (NATIVE = 1,
+// sd_native over the engines in sdhost/), a request's blocks in one
+// transfer (CMD18/CMD25) as far as they lie in the partition; or in SPI
+// mode (NATIVE = 0, sd_card), a block at a time, about 1 MB/s. A transfer
+// the card fails is repeated whole.
 
 module vc707_media #(
   parameter int CLK_HZ   = 60_000_000,
@@ -85,7 +87,8 @@ module vc707_media #(
   logic        c_ready, c_fail, c_start, c_we, c_done, c_err, c_rdv;
   logic [31:0] c_lba;
   logic [7:0]  c_rd, c_wd;
-  logic [8:0]  c_widx;
+  logic [13:0] c_widx;
+  logic [5:0]  c_count;
 
   generate if (NATIVE) begin : g_native
     logic dat_oe;
@@ -93,21 +96,23 @@ module vc707_media #(
       .clk, .rst, .sd_clk_o, .sd_cmd_o, .sd_cmd_oe_o, .sd_cmd_i,
       .sd_dat_o, .sd_dat_oe_o(dat_oe), .sd_dat_i,
       .ready_o(c_ready), .fail_o(c_fail),
-      .start_i(c_start), .we_i(c_we), .lba_i(c_lba), .done_o(c_done), .err_o(c_err),
+      .start_i(c_start), .we_i(c_we), .lba_i(c_lba), .count_i(c_count), .done_o(c_done), .err_o(c_err),
       .rd_data_o(c_rd), .rd_valid_o(c_rdv), .wr_idx_o(c_widx), .wr_data_i(c_wd));
     assign sd_dat_oe_o = {4{dat_oe}};
   end else begin : g_spi
-    logic cs_n;
+    logic       cs_n;
+    logic [8:0] widx;
+    assign c_widx = {5'd0, widx};
     sd_card #(.CLK_HZ(CLK_HZ), .FAST_DIV(FAST_DIV), .SIMU(SIMU)) u_card (
       .clk, .rst, .sck_o(sd_clk_o), .mosi_o(sd_cmd_o), .cs_n_o(cs_n), .miso_i(sd_dat_i[0]),
       .ready_o(c_ready), .fail_o(c_fail),
       .start_i(c_start), .we_i(c_we), .lba_i(c_lba), .done_o(c_done), .err_o(c_err),
-      .rd_data_o(c_rd), .rd_valid_o(c_rdv), .wr_idx_o(c_widx), .wr_data_i(c_wd));
+      .rd_data_o(c_rd), .rd_valid_o(c_rdv), .wr_idx_o(widx), .wr_data_i(c_wd));
     assign sd_cmd_oe_o = 1'b1;
     assign sd_dat_o    = {cs_n, 3'b111};
     assign sd_dat_oe_o = 4'b1000;
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused_spi = ^{sd_cmd_i, sd_dat_i[3:1]};
+    wire unused_spi = ^{sd_cmd_i, sd_dat_i[3:1], c_count};
     /* verilator lint_on UNUSEDSIGNAL */
   end endgenerate
 
@@ -142,6 +147,13 @@ module vc707_media #(
   logic        in_range;
   assign rel      = {1'b0, lba} + 33'(blk);
   assign in_range = p_ok[slot] && rel < {1'b0, p_size[slot]};
+  // the blocks of this transfer: to the end of the request or of the
+  // partition (one at a time in SPI mode)
+  logic [32:0] avail;
+  logic [5:0]  left, run_now, run;
+  assign avail   = {1'b0, p_size[slot]} - rel;
+  assign left    = last - blk + 6'd1;
+  assign run_now = !NATIVE ? 6'd1 : (avail < 33'(left) ? avail[5:0] : left);
 
   // the lowest slot asking
   logic [3:0] req;
@@ -184,6 +196,7 @@ module vc707_media #(
       sd_buff_addr_o <= '0; sd_buff_dout_o <= '0;
       bidx <= '0; mslot <= 2'd3; mcnt <= '0; tick <= '0; slot <= '0; is_wr <= 1'b0; lba <= '0;
       blk <= '0; last <= '0; retry <= '0; half <= 1'b0; lo <= '0; pace <= '0; zero <= 1'b0;
+      run <= 6'd1; c_count <= 6'd1;
       c_we <= 1'b0; c_lba <= '0;
     end else begin
       case (ms)
@@ -194,7 +207,7 @@ module vc707_media #(
 
         // block 0
         M_MBR: begin
-          c_start <= 1'b1; c_we <= 1'b0; c_lba <= '0; bidx <= '0;
+          c_start <= 1'b1; c_we <= 1'b0; c_lba <= '0; c_count <= 6'd1; bidx <= '0;
           ms <= M_MBRWAIT;
         end
         M_MBRWAIT: begin
@@ -245,8 +258,10 @@ module vc707_media #(
           bidx <= '0; half <= 1'b0; pace <= '0;
           if (tick == 8'd7) begin
             tick <= '0;
+            run <= 6'd1;
             if (in_range && card_o && !zero) begin
               c_start <= 1'b1; c_we <= is_wr; c_lba <= p_start[slot] + rel[31:0];
+              c_count <= run_now; run <= run_now;
               ms <= is_wr ? M_WR : M_RD;
             end else begin
               ms <= is_wr ? M_WSKIP : M_ZERO;
@@ -265,9 +280,9 @@ module vc707_media #(
           if (pace != 3'd0) pace <= pace + 3'd1;
           if (pace == 3'd3) begin sd_buff_addr_o <= sd_buff_addr_o + 13'd1; pace <= '0; end
           if (c_done) begin
-            if (!c_err) ms <= M_NEXT;
+            if (!c_err) begin blk <= blk + run - 6'd1; ms <= M_NEXT; end
             else if (retry != 2'd2) begin retry <= retry + 2'd1; ms <= M_BLK; end
-            else begin error_o <= 1'b1; zero <= 1'b1; ms <= M_BLK; end
+            else begin error_o <= 1'b1; zero <= 1'b1; ms <= M_BLK; end   // (zeros, block by block)
           end
         end
 
@@ -284,11 +299,11 @@ module vc707_media #(
 
         // a write: the card takes the bytes as it goes (c_widx)
         M_WR: begin
-          sd_buff_addr_o <= {blk[4:0], c_widx[8:1]};
+          sd_buff_addr_o <= {blk[4:0], 8'd0} + c_widx[13:1];
           if (c_done) begin
-            if (!c_err) ms <= M_NEXT;
+            if (!c_err) begin blk <= blk + run - 6'd1; ms <= M_NEXT; end
             else if (retry != 2'd2) begin retry <= retry + 2'd1; ms <= M_BLK; end
-            else begin error_o <= 1'b1; ms <= M_NEXT; end
+            else begin error_o <= 1'b1; blk <= blk + run - 6'd1; ms <= M_NEXT; end
           end
         end
         M_WSKIP: ms <= M_NEXT;

@@ -100,8 +100,11 @@ the README's notes on the NVRAM image (one per PROM) apply here too.
 
 The card is read when the FPGA is configured and again at `CPU_RESET`:
 put it in first, or press the button after. It is driven in SD mode on
-four data lines at 15 MHz, one block a command (a few MB/s); `--spi`
-builds the SPI driver instead, about 1 MB/s.
+four data lines at 15 MHz, a request's blocks (up to 32) in one transfer;
+`--spi` builds the SPI driver instead, a block at a time, about 1 MB/s.
+(Transfers of several blocks pass their benches and have not been on the
+board yet; with one block a command, NetBSD unpacked its compiler set at
+about 0.3 MB/s, waiting on the card.)
 
 A card that has been used in SPI mode stays in it until it loses power:
 after loading an SD-mode bitstream over an SPI one (or the reverse is
@@ -154,6 +157,6 @@ is cleared, the PROM image is kept, the card's partitions are read again.
 - Sound: the ADV7511 takes S/PDIF or I2S for HDMI audio.
 - The time of day: there is no clock to set the M48T08 from, so the PROM
   finds the date wrong at every power-up.
-- A faster card: multiple-block commands, high-speed mode.
+- A faster card: high-speed mode (a 50 MHz card clock).
 - The console's input losing characters sent back to back.
 - The PROM image without a rebuild (from the card, or `updatemem`).

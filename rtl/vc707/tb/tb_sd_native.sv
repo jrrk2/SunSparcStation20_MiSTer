@@ -55,7 +55,8 @@ module native_rig #(
   logic        ready, fail, start, we, done_p, err, rd_valid;
   logic [31:0] lba;
   logic [7:0]  rd_data, wr_data;
-  logic [8:0]  wr_idx;
+  logic [13:0] wr_idx;
+  logic [5:0]  count;
   logic        bad_rd_crc, refuse_wr;
 
   // the lines: pulled up, driven by one end at a time
@@ -67,7 +68,8 @@ module native_rig #(
   sd_native #(.SIMU(1'b1)) dut (
     .clk, .rst, .sd_clk_o(sd_clk), .sd_cmd_o(h_cmd), .sd_cmd_oe_o(h_cmd_oe), .sd_cmd_i(cmd_line),
     .sd_dat_o(h_dat), .sd_dat_oe_o(h_dat_oe), .sd_dat_i(dat_line),
-    .ready_o(ready), .fail_o(fail), .start_i(start), .we_i(we), .lba_i(lba), .done_o(done_p),
+    .ready_o(ready), .fail_o(fail), .start_i(start), .we_i(we), .lba_i(lba), .count_i(count),
+    .done_o(done_p),
     .err_o(err), .rd_data_o(rd_data), .rd_valid_o(rd_valid), .wr_idx_o(wr_idx), .wr_data_i(wr_data));
 
   sd_native_model #(.BLOCKS(BLOCKS), .SDHC(SDHC)) u_card (
@@ -78,57 +80,57 @@ module native_rig #(
   /* verilator lint_off BLKSEQ */
   // the caller's side: a write's bytes by index, three cycles late, as
   // vc707_media gives them; a read's bytes collected
-  logic [7:0] wblk [512];
-  logic [7:0] rblk [512];
+  logic [7:0] wblk [16384];
+  logic [7:0] rblk [16384];
   logic [7:0] w1, w2;
   int         n_rd, clashes;
   always @(posedge clk) begin
     w1 <= wblk[wr_idx]; w2 <= w1; wr_data <= w2;
     if (rd_valid) begin
-      if (n_rd < 512) rblk[n_rd] = rd_data;
+      if (n_rd < 16384) rblk[n_rd] = rd_data;
       n_rd <= n_rd + 1;
     end
     if (clash && !rst) clashes <= clashes + 1;
   end
   /* verilator lint_on BLKSEQ */
 
-  task automatic xfer(input logic w, input int blk, output logic e);
+  task automatic xfer(input logic w, input int blk, output logic e, input int n = 1);
     int guard;
     @(posedge clk); #1;
     n_rd = 0;
-    start = 1'b1; we = w; lba = 32'(blk);
+    start = 1'b1; we = w; lba = 32'(blk); count = 6'(n);
     @(posedge clk); #1 start = 1'b0;
     guard = 0;
-    while (!done_p && guard < 2_000_000) begin @(posedge clk); guard++; end
+    while (!done_p && guard < 6_000_000) begin @(posedge clk); guard++; end
     check(done_p, {NAME, ": the transfer ends"});
     e = err;
     @(posedge clk);
   endtask
 
-  task automatic read_chk(input int blk);
+  task automatic read_chk(input int blk, input int n = 1);
     logic e;
     int   errs;
-    xfer(1'b0, blk, e);
+    xfer(1'b0, blk, e, n);
     check(!e, $sformatf("%s: read block %0d: no error", NAME, blk));
-    check(n_rd == 512, $sformatf("%s: read block %0d: %0d bytes", NAME, blk, n_rd));
+    check(n_rd == 512 * n, $sformatf("%s: read block %0d x %0d: %0d bytes", NAME, blk, n, n_rd));
     errs = 0;
-    for (int i = 0; i < 512; i++) if (rblk[i] !== u_card.mem[blk * 512 + i]) errs++;
+    for (int i = 0; i < 512 * n; i++) if (rblk[i] !== u_card.mem[blk * 512 + i]) errs++;
     check(errs == 0, $sformatf("%s: read block %0d: %0d bytes differ", NAME, blk, errs));
   endtask
 
-  task automatic write_chk(input int blk);
+  task automatic write_chk(input int blk, input int n = 1);
     logic e;
     int   errs;
-    for (int i = 0; i < 512; i++) wblk[i] = 8'($urandom);
-    xfer(1'b1, blk, e);
+    for (int i = 0; i < 512 * n; i++) wblk[i] = 8'($urandom);
+    xfer(1'b1, blk, e, n);
     check(!e, $sformatf("%s: write block %0d: no error", NAME, blk));
     errs = 0;
-    for (int i = 0; i < 512; i++) if (wblk[i] !== u_card.mem[blk * 512 + i]) errs++;
+    for (int i = 0; i < 512 * n; i++) if (wblk[i] !== u_card.mem[blk * 512 + i]) errs++;
     check(errs == 0, $sformatf("%s: write block %0d: %0d bytes differ", NAME, blk, errs));
   endtask
 
   initial begin
-    done = 1'b0; rst = 1'b1; start = 1'b0; we = 1'b0; lba = '0; n_rd = 0; clashes = 0;
+    done = 1'b0; rst = 1'b1; start = 1'b0; we = 1'b0; lba = '0; count = 6'd1; n_rd = 0; clashes = 0;
     bad_rd_crc = 1'b0; refuse_wr = 1'b0;
     for (int i = 0; i < BLOCKS * 512; i++) u_card.mem[i] = 8'(i * 11 + (i >> 9) * 3 + (i >> 4));
     repeat (10) @(posedge clk);
@@ -157,6 +159,33 @@ module native_rig #(
       for (int i = 0; i < 12; i++) begin
         if ($urandom_range(0, 1) == 0) write_chk(int'($urandom_range(0, BLOCKS - 1)));
         else read_chk(int'($urandom_range(0, BLOCKS - 1)));
+      end
+      // runs of blocks: one command, CMD12 at the end
+      begin
+        int stops;
+        stops = u_card.n_stop;
+        read_chk(12, 2);
+        read_chk(20, 32);                    // the longest a request asks for
+        write_chk(13, 3);
+        read_chk(12, 5);
+        write_chk(30, 32);
+        read_chk(29, 32);
+        read_chk(BLOCKS - 4, 4);             // to the card's last block
+        write_chk(40, 1);                    // a single block still is one
+        check(u_card.n_stop == stops + 7, $sformatf("%s: a CMD12 after each run (%0d)", NAME, u_card.n_stop - stops));
+        // a run with a bad CRC in it, a run the card refuses
+        bad_rd_crc = 1'b1;
+        xfer(1'b0, 16, e, 4);
+        check(e, {NAME, ": a bad CRC in a run is an error"});
+        bad_rd_crc = 1'b0;
+        read_chk(16, 4);
+        refuse_wr = 1'b1;
+        for (int i = 0; i < 2048; i++) wblk[i] = 8'h5A;
+        xfer(1'b1, 44, e, 4);
+        check(e, {NAME, ": a refused run is an error"});
+        refuse_wr = 1'b0;
+        write_chk(44, 4);
+        read_chk(43, 6);
       end
       // a block that arrives with a wrong CRC
       bad_rd_crc = 1'b1;
@@ -282,6 +311,13 @@ module native_media_rig (
     for (int w = 0; w < 4 * 256; w++)
       if (wbuf[w] !== {u_card.mem[(32 + 40) * 512 + 2 * w + 1], u_card.mem[(32 + 40) * 512 + 2 * w]}) errs++;
     check(errs == 0, $sformatf("media: write: %0d words differ", errs));
+    // a chunk that runs off the partition's end: its two blocks inside, then zeros
+    request(0, 1'b0, 98, 4);
+    errs = 0;
+    for (int w = 0; w < 4 * 256; w++)
+      if (rbuf[w] !== (w < 512 ? {u_card.mem[(32 + 98) * 512 + 2 * w + 1], u_card.mem[(32 + 98) * 512 + 2 * w]} : 16'h0000)) errs++;
+    check(n_words == 4 * 256 && errs == 0, $sformatf("media: off the end: %0d words, %0d differ", n_words, errs));
+    check(u_card.n_stop >= 3, "media: chunks moved as runs of blocks");
     request(3, 1'b0, 15, 1);
     check(rbuf[0] === {u_card.mem[215 * 512 + 1], u_card.mem[215 * 512]}, "media: the NVRAM's last block");
     check(!error && u_card.bad == 0, "media: no errors, no faults at the card");
@@ -291,7 +327,8 @@ endmodule
 
 // An SD card in SD mode, as far as sd_native drives one (SD Physical Layer
 // Simplified Specification, chapter 4): CMD0, 8, 55 + ACMD41 (busy for the
-// first polls), 2, 3, 7, 55 + ACMD6, 16, 17, 24, 12. The card takes CMD and
+// first polls), 2, 3, 7, 55 + ACMD6, 16, 17, 18, 24, 25, 12 (which ends a
+// run of blocks, after which a written card is busy a while). The card takes CMD and
 // DAT as the clock rises and changes its own as it falls. Every command's
 // CRC7 and every written block's CRC16s are checked (bad counts what was
 // wrong, with states and framing). Blocks go on four lines once ACMD6 has
@@ -312,7 +349,8 @@ module sd_native_model #(
   input  logic       refuse_wr_i
 );
   logic [7:0] mem [BLOCKS * 512];
-  int   bad, n_rd, n_wr, n_cmd_crc, polls;
+  int   bad, n_rd, n_wr, n_cmd_crc, polls, n_stop;
+  initial n_stop = 0;
   logic wide, acmd, selected, ident;
 
   function automatic logic [6:0] crc7(input logic [6:0] c, input logic b);
@@ -346,38 +384,45 @@ module sd_native_model #(
     respond({88'd0, body, with_crc ? c : 7'h7F, 1'b1}, 48);
   endtask
 
+  // what the command side asks of the data side
+  int   d_mode;                              // 0 nothing, 1 send blocks, 2 take blocks
+  int   d_blk;
+  logic d_many;                              // until CMD12
+  logic stop;                                // CMD12 came
+
   task automatic send_block(input int blk);
     logic [15:0] c [4];
     logic [3:0]  nib;
-    repeat (6) @(negedge sck);
     for (int l = 0; l < 4; l++) c[l] = '0;
     dat_oe = 1'b1; dat_o = 4'h0;                      // the start bits
     @(negedge sck);
-    for (int i = 0; i < 1024; i++) begin
+    for (int i = 0; i < 1024 && !stop; i++) begin
       nib = i[0] ? mem[blk * 512 + i / 2][3:0] : mem[blk * 512 + i / 2][7:4];
       for (int l = 0; l < 4; l++) c[l] = crc16(c[l], nib[l]);
       dat_o = nib;
       @(negedge sck);
     end
     if (bad_rd_crc_i) c[2] = ~c[2];
-    for (int i = 15; i >= 0; i--) begin
+    for (int i = 15; i >= 0 && !stop; i--) begin
       dat_o = {c[3][i], c[2][i], c[1][i], c[0][i]};
       @(negedge sck);
     end
     dat_o = 4'hF;                                     // the end bits
-    @(negedge sck);
+    if (!stop) begin @(negedge sck); n_rd++; end
     dat_oe = 1'b0;
-    n_rd++;
   endtask
 
-  task automatic take_block(input int blk);
+  // a block from the host; got says one came (not a CMD12 instead), ok that it was taken
+  task automatic take_block(input int blk, output logic got, output logic ok);
     logic [15:0] c [4];
-    logic [15:0] got [4];
+    logic [15:0] rcv [4];
     logic [7:0]  buf_ [512];
-    logic        ok;
     int          guard;
+    got = 1'b0; ok = 1'b0;
     guard = 0;
-    do begin @(posedge sck); guard++; end while (dat_i[0] && guard < 100000);
+    do begin @(posedge sck); guard++; end while (dat_i[0] && !stop && guard < 100000);
+    if (stop || dat_i[0]) return;
+    got = 1'b1;
     if (dat_i != 4'h0) bad++;                         // start bits on all four lines
     for (int l = 0; l < 4; l++) c[l] = '0;
     for (int i = 0; i < 1024; i++) begin
@@ -387,13 +432,15 @@ module sd_native_model #(
     end
     for (int i = 15; i >= 0; i--) begin
       @(posedge sck);
-      for (int l = 0; l < 4; l++) got[l][i] = dat_i[l];
+      for (int l = 0; l < 4; l++) rcv[l][i] = dat_i[l];
     end
     @(posedge sck);
     if (dat_i != 4'hF) bad++;                         // end bits
     ok = 1'b1;
-    for (int l = 0; l < 4; l++) if (got[l] != c[l]) ok = 1'b0;
+    for (int l = 0; l < 4; l++) if (rcv[l] != c[l]) ok = 1'b0;
     if (!ok) bad++;
+    if (blk >= BLOCKS) begin ok = 1'b0; bad++; end
+    if (refuse_wr_i) ok = 1'b0;
     // the CRC status on DAT0 two clocks on: 0, 010 taken / 101 CRC / 110 write error, 1; then busy
     repeat (3) @(negedge sck);
     begin
@@ -404,7 +451,7 @@ module sd_native_model #(
         @(negedge sck);
       end
     end
-    if (ok && !refuse_wr_i) begin
+    if (ok) begin
       dat_o = 4'hE;
       repeat (40) @(negedge sck);
       for (int i = 0; i < 512; i++) mem[blk * 512 + i] = buf_[i];
@@ -415,15 +462,50 @@ module sd_native_model #(
     dat_oe = 1'b0;
   endtask
 
+  // the data lines
+  initial begin
+    dat_o = 4'hF; dat_oe = 1'b0; d_mode = 0; d_blk = 0; d_many = 1'b0; stop = 1'b0;
+    n_rd = 0; n_wr = 0;
+    forever begin
+      @(negedge sck);
+      if (d_mode == 1) begin
+        repeat (6) @(negedge sck);
+        do begin
+          if (d_blk >= BLOCKS) break;          // the card's end: nothing more until CMD12
+          send_block(d_blk);
+          d_blk++;
+        end while (d_many && !stop);
+        d_mode = 0;
+      end else if (d_mode == 2) begin
+        logic got, ok;
+        do begin
+          take_block(d_blk, got, ok);
+          d_blk++;
+        end while (d_many && got && ok && !stop);
+        // a run ends with CMD12; the card is then busy a while longer
+        if (d_many) begin
+          while (!stop) @(negedge sck);
+          dat_oe = 1'b1; dat_o = 4'hE;
+          repeat (60) @(negedge sck);
+          dat_o = 4'hF;
+          @(negedge sck);
+          dat_oe = 1'b0;
+        end
+        d_mode = 0;
+      end
+    end
+  end
+
   logic [47:0] f;
   logic [6:0]  c7;
   logic [5:0]  ci;
   logic [31:0] arg;
   int          blk;
 
+  // the command line
   initial begin
-    cmd_o = 1'b1; cmd_oe = 1'b0; dat_o = 4'hF; dat_oe = 1'b0;
-    bad = 0; n_rd = 0; n_wr = 0; n_cmd_crc = 0; polls = 0;
+    cmd_o = 1'b1; cmd_oe = 1'b0;
+    bad = 0; n_cmd_crc = 0; polls = 0;
     wide = 1'b0; acmd = 1'b0; selected = 1'b0; ident = 1'b0;
     forever begin
       // a command frame: 0, 1, index, argument, CRC7, 1
@@ -436,6 +518,7 @@ module sd_native_model #(
       if (!f[46] || !f[0] || f[7:1] != c7) begin bad++; continue; end
       ci = f[45:40]; arg = f[39:8];
       blk = SDHC ? int'(arg) : int'(arg >> 9);
+      if (d_mode != 0 && ci != 6'd12) bad++;          // only CMD12 during a transfer
       case (ci)
         6'd0:  begin wide = 1'b0; selected = 1'b0; ident = 1'b0; polls = 0; end
         6'd8:  r48(6'd8, {20'd0, arg[11:0]}, 1'b1);
@@ -462,22 +545,19 @@ module sd_native_model #(
           r48(6'd6, 32'h0000_0920, 1'b1);
         end
         6'd16: begin if (arg != 32'd512 || !selected) bad++; r48(6'd16, 32'h0000_0900, 1'b1); end
-        6'd17: begin
+        6'd17, 6'd18, 6'd24, 6'd25: begin
           if (!selected || !wide || blk >= BLOCKS || (!SDHC && arg[8:0] != '0)) begin
-            bad++; r48(6'd17, 32'h8000_0900, 1'b1);
+            bad++; r48(ci, 32'h8000_0900, 1'b1);
           end else begin
-            r48(6'd17, 32'h0000_0900, 1'b1);
-            send_block(blk);
+            r48(ci, 32'h0000_0900, 1'b1);
+            stop = 1'b0; d_blk = blk; d_many = ci == 6'd18 || ci == 6'd25;
+            d_mode = (ci == 6'd17 || ci == 6'd18) ? 1 : 2;
           end
         end
-        6'd24: begin
-          if (!selected || !wide || blk >= BLOCKS) begin bad++; r48(6'd24, 32'h8000_0900, 1'b1); end
-          else begin
-            r48(6'd24, 32'h0000_0900, 1'b1);
-            take_block(blk);
-          end
+        6'd12: begin
+          stop = 1'b1; n_stop++;
+          r48(6'd12, 32'h0000_0900, 1'b1);
         end
-        6'd12: r48(6'd12, 32'h0000_0900, 1'b1);
         default: bad++;
       endcase
       if (ci != 6'd55) acmd = 1'b0;
