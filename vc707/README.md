@@ -50,9 +50,16 @@ another version installed beside it, or from `VC707_MIG_PRJ`.)
 VIVADO=/opt/Xilinx/Vivado/2021.1 vc707/build.sh            # OpenBIOS (releases/boot.rom)
 VIVADO=/opt/Xilinx/Vivado/2021.1 vc707/build.sh --synth    # synthesis only
 VIVADO=/opt/Xilinx/Vivado/2021.1 vc707/build.sh --spi      # the SD card in SPI mode
+VIVADO=/opt/Xilinx/Vivado/2021.1 vc707/build.sh --mhz 75   # the machine at 75 MHz (an experiment)
 vc707/build.sh --rom my-ss20-prom.bin                      # another PROM (vivado on the PATH)
 VIVADO=/opt/Xilinx/Vivado/2021.1 vc707/program.sh          # load it over JTAG
 ```
+
+`--mhz` (60, 75, 80 or 100) sets the machine's clock and builds in
+`build/vc707-N/`. Trial builds at 75 and at 100 MHz both met timing (the
+machine's clock with 0.67 and 0.03 ns to spare; the paths that limit it
+are the SCSI CD model's MSF arithmetic, not the CPU); neither has been
+on the board.
 
 The first build (SPI): 77.8k LUTs (26 %), 50.6k flip-flops, 488 block RAM
 tiles (47 %: the VRAM and the PROM image), 30 DSPs; every clock met, the
@@ -91,6 +98,9 @@ before it writes, and takes only a removable disk with nothing mounted):
 sudo vc707/mkcard.sh /dev/sdX --disk sol8-ss20.img --cd netbsd.iso
 sudo vc707/mkcard.sh /dev/sdX --cd NetBSD-11.0-sparc.iso   # empty disks to install on
 ```
+
+`--keep-disks --cd other.iso` changes the CD (and blanks the NVRAM) on a
+card made this way and leaves the two disks alone.
 
 Without `--disk` partition 1 is an empty 4 GB disk (`--disk-mb`), without
 `--nvram` the NVRAM is blank, and the core fills it in at its first start.
