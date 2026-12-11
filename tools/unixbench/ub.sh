@@ -30,7 +30,10 @@ build() {
 	# after a few execs. Read it into an unsigned long first.
 	sed 's/sscanf(argv\[4\], "%lu", (unsigned long \*) &start_time);/{ unsigned long st_; sscanf(argv[4], "%lu", \&st_); start_time = st_; }/' \
 	    src/execl.c > src/execl-fixed.c || exit 1
-	grep -q 'st_' src/execl-fixed.c || { echo "execl.c patch did not apply"; exit 1; }
+	# (byte-unixbench has since fixed this itself, reading into unsigned
+	# longs: then the file is used as it is)
+	grep -q 'st_' src/execl-fixed.c || grep -q 'sscanf(argv\[4\], "%lu", &start_sec)' src/execl.c ||
+	    { echo "execl.c patch did not apply"; exit 1; }
 	F="$CFLAGS -DTIME -I src"
 	# spawn and looper end their run from SIGALRM with fprintf and exit;
 	# when the alarm lands inside fork(), NetBSD 11's dynamic linker holds
