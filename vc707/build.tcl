@@ -4,7 +4,7 @@
 # vc707/build.sh, which prepares the build directory (the PROM image as
 # boot_rom.mem, the MIG's project file mig_ddr3.prj) and passes:
 #
-#   vivado -mode batch -source vc707/build.tcl -tclargs BUILD_DIR ROM_BYTES NCPU STAGE SD_NATIVE
+#   vivado -mode batch -source vc707/build.tcl -tclargs BUILD_DIR ROM_BYTES NCPU STAGE SD_NATIVE CLK_MHZ
 #
 # STAGE is synth (stop after synthesis: a check of the sources and a first
 # utilisation report) or bit (place, route, bitstream).
@@ -13,7 +13,7 @@
 # rtl/, in its order: packages first), so this build cannot drift from the
 # MiSTer's; the board's own are added here.
 
-lassign $argv build rom_bytes ncpu stage sd_native
+lassign $argv build rom_bytes ncpu stage sd_native clk_mhz
 set root  [file normalize [file join [file dirname [info script]] ..]]
 set build [file normalize $build]
 set part  xc7vx485tffg1761-2
@@ -59,7 +59,7 @@ set_property PROCESSING_ORDER LATE [get_files ss20_vc707_timing.xdc]
 # --------------------------------------------------------------- the flow --
 set rom [file join $build boot_rom.mem]
 synth_design -top $top -part $part -include_dirs [file join $root rtl vc707 sdhost] \
-    -generic "ROM_FILE=\"$rom\"" -generic ROM_BYTES=$rom_bytes -generic NCPU=$ncpu -generic SD_NATIVE=$sd_native
+    -generic "ROM_FILE=\"$rom\"" -generic ROM_BYTES=$rom_bytes -generic NCPU=$ncpu -generic SD_NATIVE=$sd_native -generic CLK_MHZ=$clk_mhz
 write_checkpoint -force [file join $build post_synth.dcp]
 report_utilization -file [file join $build post_synth_util.rpt]
 report_utilization -hierarchical -hierarchical_depth 3 -file [file join $build post_synth_util_hier.rpt]

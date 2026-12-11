@@ -52,6 +52,7 @@ module ss20_vc707 #(
   parameter     ROM_FILE  = "boot_rom.mem",   // the PROM image ($readmemh words, vc707/build.sh)
   parameter int ROM_BYTES = 524288,
   parameter int NCPU      = 2,
+  parameter int CLK_MHZ   = 60,               // clk_sys: a divisor of 1200 (60, 75, 80, 100)
   parameter bit SD_NATIVE = 1'b1,             // the card in SD mode on four lines; 0: SPI mode
   parameter bit SIM       = 1'b0              // simulation: no memory clear, short waits
 )(
@@ -105,7 +106,7 @@ module ss20_vc707 #(
   output wire [7:0]  GPIO_LED
 );
 
-  localparam int CLK_HZ = 60_000_000;
+  localparam int CLK_HZ = CLK_MHZ * 1_000_000;
 
   //////////////////////////////////////////////////////////////////////////
   // Clocks
@@ -120,7 +121,7 @@ module ss20_vc707 #(
     .DIVCLK_DIVIDE(1),
     .CLKFBOUT_MULT_F(6.000),                  // VCO 1200 MHz
     .CLKOUT0_DIVIDE_F(18.500),                // 64.865 MHz
-    .CLKOUT1_DIVIDE(20)                       // 60 MHz
+    .CLKOUT1_DIVIDE(1200 / CLK_MHZ)           // 60 MHz as it comes
   ) u_mmcm (
     .CLKIN1(clk200), .CLKFBIN(mmcm_fb), .CLKFBOUT(mmcm_fb), .CLKFBOUTB(),
     .CLKOUT0(clk_vid_u), .CLKOUT0B(), .CLKOUT1(clk_sys_u), .CLKOUT1B(),

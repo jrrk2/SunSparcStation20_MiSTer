@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# vc707/build.sh [--rom FILE] [--ncpu N] [--spi] [--synth] - build the VC707 bitstream.
+# vc707/build.sh [--rom FILE] [--ncpu N] [--spi] [--mhz N] [--synth] - build the VC707 bitstream.
 #
 #   --rom FILE   the boot PROM image built into the bitstream (default
 #                releases/boot.rom, OpenBIOS; up to 512 KB). A bitstream
@@ -9,6 +9,9 @@
 #   --ncpu N     CPU modules (default 2)
 #   --spi        the SD card in SPI mode (sd_card) rather than SD mode on
 #                four data lines (sd_native)
+#   --mhz N      clk_sys, the machine's clock: 60 (default), 75, 80 or 100.
+#                Anything but 60 is an experiment and builds in
+#                build/vc707-N/
 #   --synth      stop after synthesis
 #
 # Vivado comes from VIVADO (the settings directory, e.g.
@@ -24,13 +27,15 @@ ROM="$ROOT/releases/boot.rom"
 NCPU=2
 STAGE=bit
 SD_NATIVE=1
+MHZ=60
 while [ $# -gt 0 ]; do
     case "$1" in
         --rom)   ROM="$2"; shift 2 ;;
         --ncpu)  NCPU="$2"; shift 2 ;;
         --spi)   SD_NATIVE=0; shift ;;
+        --mhz)   MHZ="$2"; shift 2 ;;
         --synth) STAGE=synth; shift ;;
-        *) echo "usage: $0 [--rom FILE] [--ncpu N] [--spi] [--synth]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--rom FILE] [--ncpu N] [--spi] [--mhz N] [--synth]" >&2; exit 2 ;;
     esac
 done
 
@@ -42,6 +47,8 @@ command -v vivado >/dev/null || { echo "vivado not found: set VIVADO to its dire
 VROOT="$(cd "$(dirname "$(command -v vivado)")/.." && pwd)"
 
 BUILD="$ROOT/build/vc707"
+[ "$MHZ" = 60 ] || BUILD="$BUILD-$MHZ"
+case "$MHZ" in 60|75|80|100) ;; *) echo "--mhz: 60, 75, 80 or 100" >&2; exit 2 ;; esac
 mkdir -p "$BUILD"
 
 # the PROM image as $readmemh words in hps_io's layout: the byte at the even
@@ -93,4 +100,4 @@ PY
 cd "$BUILD"
 echo "ROM $ROM ($ROM_BYTES bytes), $NCPU CPU modules, stage $STAGE, $(vivado -version | head -1)"
 vivado -mode batch -nojournal -log "$BUILD/vivado_$STAGE.log" \
-    -source "$ROOT/vc707/build.tcl" -tclargs "$BUILD" "$ROM_BYTES" "$NCPU" "$STAGE" "$SD_NATIVE"
+    -source "$ROOT/vc707/build.tcl" -tclargs "$BUILD" "$ROM_BYTES" "$NCPU" "$STAGE" "$SD_NATIVE" "$MHZ"
