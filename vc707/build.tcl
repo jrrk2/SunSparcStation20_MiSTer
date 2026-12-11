@@ -47,6 +47,8 @@ foreach f [lsort [glob [file join $root rtl vc707 *.sv]]] { lappend srcs $f }
 foreach f [lsort [glob [file join $root rtl vc707 sdhost sd_*]]] {
     if {[file extension $f] ne ".h"} { lappend srcs $f }
 }
+# (the Ethernet MAC and SGMII PHY, MIT and BSD: rtl/vc707/eth/README.md)
+foreach f [lsort [glob [file join $root rtl vc707 eth *.sv] [file join $root rtl vc707 eth *.v]]] { lappend srcs $f }
 lappend srcs [file join $root vc707 ss20_vc707.sv]
 read_verilog -sv $srcs
 

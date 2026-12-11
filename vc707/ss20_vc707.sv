@@ -20,18 +20,22 @@
 //    ttya                the USB UART (115200 8N1, as on the MiSTer)
 //    the screen          HDMI through the ADV7511, 1024x768
 //    the OSD's options   the DIP switches, read at reset
-//    keyboard, mouse,    not connected: no PS/2, the SGMII PHY and an audio
-//    network, sound      output are not driven
+//    the network         the board's 1000BASE-T PHY: the LANCE's frame mailbox
+//                        served by rtl/vc707/vc707_eth, a MAC and an SGMII PHY
+//                        (rtl/vc707/eth, MIT and BSD)
+//    keyboard, mouse,    not connected: no PS/2, no audio output
+//    sound
 //
 //  DIP switches (GPIO_DIP_SW, on = 1), taken at reset as the OSD's settings
 //  are (rtl/machine/ss20_osd.sv gets the status word they make):
 //    1      console: off ttya (the USB UART), on the screen and keyboard
 //    2      autoboot: off on, on off (the PROM stops at ok)
 //    4:3    memory: 00 464 MB, 01 256 MB, 10 128 MB, 11 64 MB
+//    5      network: off on, on none
 //
 //  LEDs: 0 DDR3 calibrated, 1 SD card up, 2 the machine out of reset,
-//  3 disk activity, 4 the machine's LED, 5 an SD block failed, 6 the HDMI
-//  transmitter does not answer, 7 heartbeat (clk_sys).
+//  3 disk activity, 4 the machine's LED, 5 an SD block failed, 6 the
+//  Ethernet link (dark for a moment at each frame), 7 heartbeat (clk_sys).
 //
 //  CPU_RESET is the machine's reset, as the OSD's is: memory is cleared, the
 //  PROM image in DDR3 is kept, the card is read again.
@@ -77,6 +81,15 @@ module ss20_vc707 #(
   output wire        SD_CLK,
   inout  wire        SD_CMD,
   inout  wire [3:0]  SD_DAT,
+
+  // Ethernet: the 88E1111 on SGMII (a GTX transceiver, its 125 MHz reference)
+  output wire        SGMII_TX_P,
+  output wire        SGMII_TX_N,
+  input  wire        SGMII_RX_P,
+  input  wire        SGMII_RX_N,
+  input  wire        SGMIICLK_Q0_P,
+  input  wire        SGMIICLK_Q0_N,
+  output wire        PHY_RESET,               // low resets the PHY
 
   output wire [35:0] HDMI_D,
   output wire        HDMI_CLK,
@@ -154,7 +167,7 @@ module ss20_vc707 #(
     status[9]     = !sw_s1[0];                // display: 1 the serial console
     status[8]     = sw_s1[1];                 // autoboot: 1 off
     status[23:22] = sw_s1[3:2];               // memory
-    status[26:24] = 3'd1;                     // network: none
+    status[26:24] = {2'b00, sw_s1[4]};        // network: 0 on, 1 none
   end
 
   wire        opt_autoboot, opt_serial, opt_cg3, opt_l2tlb, opt_eth;
@@ -337,11 +350,33 @@ module ss20_vc707 #(
     if (ui_rst) brst_s <= 4'hF;
     else        brst_s <= {brst_s[2:0], 1'b0};
 
+  // the machine's port and the Ethernet's (vc707_eth, below) on the one bridge
+  wire        en_wait, en_rd, en_wr, en_rdv;
+  wire [28:0] en_addr;
+  wire [63:0] en_wd, en_q;
+  wire  [7:0] en_be, en_bc;
+  wire        br_wait, br_rd, br_wr, br_rdv;
+  wire [28:0] br_addr;
+  wire [63:0] br_wd, br_q;
+  wire  [7:0] br_be, br_bc;
+
+  ddram_arb u_arb (
+    .clk(clk_sys), .reset(brst_s[3]),
+    .m0_waitrequest(ddr_busy), .m0_burstcount(ddr_burstcnt), .m0_address(ddr_addr), .m0_read(ddr_rd),
+    .m0_write(ddr_we), .m0_writedata(ddr_din), .m0_byteenable(ddr_be), .m0_readdata(ddr_dout),
+    .m0_readdatavalid(ddr_dout_ready),
+    .m1_waitrequest(en_wait), .m1_burstcount(en_bc), .m1_address(en_addr), .m1_read(en_rd),
+    .m1_write(en_wr), .m1_writedata(en_wd), .m1_byteenable(en_be), .m1_readdata(en_q),
+    .m1_readdatavalid(en_rdv),
+    .s_waitrequest(br_wait), .s_burstcount(br_bc), .s_address(br_addr), .s_read(br_rd),
+    .s_write(br_wr), .s_writedata(br_wd), .s_byteenable(br_be), .s_readdata(br_q),
+    .s_readdatavalid(br_rdv));
+
   mig_avl_bridge u_bridge (
     .clk(clk_sys), .rst(brst_s[3]),
-    .avl_waitrequest(ddr_busy), .avl_burstcount(ddr_burstcnt), .avl_address(ddr_addr),
-    .avl_read(ddr_rd), .avl_write(ddr_we), .avl_writedata(ddr_din), .avl_byteenable(ddr_be),
-    .avl_readdata(ddr_dout), .avl_readdatavalid(ddr_dout_ready), .ready_o(ddr_ready),
+    .avl_waitrequest(br_wait), .avl_burstcount(br_bc), .avl_address(br_addr),
+    .avl_read(br_rd), .avl_write(br_wr), .avl_writedata(br_wd), .avl_byteenable(br_be),
+    .avl_readdata(br_q), .avl_readdatavalid(br_rdv), .ready_o(ddr_ready),
     .ui_clk(ui_clk), .ui_rst(ui_rst), .init_calib_complete(calib),
     .app_addr(app_addr), .app_cmd(app_cmd), .app_en(app_en), .app_rdy(app_rdy),
     .app_wdf_data(app_wdf_data), .app_wdf_mask(app_wdf_mask), .app_wdf_wren(app_wdf_wren),
@@ -363,6 +398,95 @@ module ss20_vc707 #(
     .app_sr_active(), .app_ref_ack(), .app_zq_ack(),
     .ui_clk(ui_clk), .ui_clk_sync_rst(ui_rst), .init_calib_complete(calib),
     .device_temp());
+
+  //////////////////////////////////////////////////////////////////////////
+  // Ethernet. The machine's LANCE ends at eth_hps's frame mailbox in the
+  // DDR3 (on a MiSTer, Main's); vc707_eth serves it. Its byte streams cross
+  // to the MAC's two clocks in a pkt_fifo each way; the MAC (eth_mac_1g)
+  // runs on the GMII clocks of the SGMII PHY.
+
+  wire       gtx_clk, grx_clk, phy_link, phy_ready;
+  wire [7:0] gmii_txd, gmii_rxd;
+  wire       gmii_tx_en, gmii_tx_er, gmii_rx_dv, gmii_rx_er;
+
+  // the PHY chip's reset: 20 ms low after power-up
+  reg [20:0] phy_por = 21'd0;
+  always @(posedge clk_sys) if (por) phy_por <= 21'd0; else if (!phy_por[20]) phy_por <= phy_por + 21'd1;
+  assign PHY_RESET = phy_por[20];
+
+  liteeth_sgmii_phy u_phy (
+    .clk_int(clk_sys), .rst_int(por),
+    .sgmii_refclk_p(SGMIICLK_Q0_P), .sgmii_refclk_n(SGMIICLK_Q0_N),
+    .sgmii_txp(SGMII_TX_P), .sgmii_txn(SGMII_TX_N), .sgmii_rxp(SGMII_RX_P), .sgmii_rxn(SGMII_RX_N),
+    .gmii_tx_clk(gtx_clk), .gmii_txd(gmii_txd), .gmii_tx_en(gmii_tx_en),
+    .gmii_rx_clk(grx_clk), .gmii_rxd(gmii_rxd), .gmii_rx_dv(gmii_rx_dv), .gmii_rx_er(gmii_rx_er),
+    .link_up(phy_link), .phy_ready(phy_ready));
+
+  // the MAC's resets, each on its clock
+  (* ASYNC_REG = "TRUE" *) reg [3:0] gtx_rst_s = 4'hF, grx_rst_s = 4'hF;
+  wire mac_arst = por || !phy_ready;
+  always @(posedge gtx_clk or posedge mac_arst)
+    if (mac_arst) gtx_rst_s <= 4'hF; else gtx_rst_s <= {gtx_rst_s[2:0], 1'b0};
+  always @(posedge grx_clk or posedge mac_arst)
+    if (mac_arst) grx_rst_s <= 4'hF; else grx_rst_s <= {grx_rst_s[2:0], 1'b0};
+  wire gtx_rst = gtx_rst_s[3];
+  wire grx_rst = grx_rst_s[3];
+
+  wire [7:0] mtx_d, mrx_d;
+  wire       mtx_v, mtx_l, mtx_rdy, mrx_v, mrx_l, mrx_u;
+
+  eth_mac_1g u_mac (
+    .rx_clk(grx_clk), .rx_rst(grx_rst), .tx_clk(gtx_clk), .tx_rst(gtx_rst),
+    .tx_axis_tdata(mtx_d), .tx_axis_tvalid(mtx_v), .tx_axis_tready(mtx_rdy), .tx_axis_tlast(mtx_l),
+    .tx_axis_tuser(1'b0),
+    .rx_axis_tdata(mrx_d), .rx_axis_tvalid(mrx_v), .rx_axis_tlast(mrx_l), .rx_axis_tuser(mrx_u),
+    .gmii_rxd(gmii_rxd), .gmii_rx_dv(gmii_rx_dv), .gmii_rx_er(gmii_rx_er),
+    .gmii_txd(gmii_txd), .gmii_tx_en(gmii_tx_en), .gmii_tx_er(gmii_tx_er),
+    .rx_clk_enable(1'b1), .tx_clk_enable(1'b1), .rx_mii_select(1'b0), .tx_mii_select(1'b0),
+    .rx_error_bad_frame(), .rx_error_bad_fcs(), .rx_fcs_reg(), .tx_fcs_reg(),
+    .ifg_delay(8'd12));
+
+  // the MAC marks a bad frame before the frame's end: remembered to its last byte
+  reg mrx_bad = 1'b0;
+  always @(posedge grx_clk)
+    if (grx_rst || (mrx_v && mrx_l)) mrx_bad <= 1'b0;
+    else if (mrx_v && mrx_u) mrx_bad <= 1'b1;
+
+  wire       et_v, et_l, et_room, er_v, er_l, er_rdy, eth_txf, eth_rxf;
+  wire [7:0] et_d, er_d;
+  wire       eth_rst = por || brst_s[3];
+
+  pkt_fifo u_txfifo (
+    .wclk(clk_sys), .wrst(eth_rst), .w_valid_i(et_v), .w_data_i(et_d), .w_last_i(et_l), .w_bad_i(1'b0),
+    .w_room_o(et_room),
+    .rclk(gtx_clk), .rrst(gtx_rst), .r_valid_o(mtx_v), .r_data_o(mtx_d), .r_last_o(mtx_l),
+    .r_ready_i(mtx_rdy));
+
+  wire rxf_room;
+  pkt_fifo u_rxfifo (
+    .wclk(grx_clk), .wrst(grx_rst), .w_valid_i(mrx_v), .w_data_i(mrx_d), .w_last_i(mrx_l),
+    .w_bad_i(mrx_bad || mrx_u), .w_room_o(rxf_room),
+    .rclk(clk_sys), .rrst(eth_rst), .r_valid_o(er_v), .r_data_o(er_d), .r_last_o(er_l),
+    .r_ready_i(er_rdy));
+
+  (* ASYNC_REG = "TRUE" *) reg [1:0] link_s = 2'b00;
+  always @(posedge clk_sys) link_s <= {link_s[0], phy_link && phy_ready};
+
+  vc707_eth u_eth (
+    .clk(clk_sys), .rst(eth_rst), .link_i(link_s[1]),
+    .tx_valid_o(et_v), .tx_data_o(et_d), .tx_last_o(et_l), .tx_room_i(et_room),
+    .rx_valid_i(er_v), .rx_data_i(er_d), .rx_last_i(er_l), .rx_ready_o(er_rdy),
+    .tx_frame_o(eth_txf), .rx_frame_o(eth_rxf),
+    .avl_waitrequest(en_wait), .avl_address(en_addr), .avl_read(en_rd), .avl_write(en_wr),
+    .avl_writedata(en_wd), .avl_byteenable(en_be), .avl_burstcount(en_bc), .avl_readdata(en_q),
+    .avl_readdatavalid(en_rdv));
+
+  // the link LED goes dark for 1/30 s at a frame
+  reg [20:0] eth_blink = 21'd0;
+  always @(posedge clk_sys)
+    if (eth_txf || eth_rxf) eth_blink <= '1;
+    else if (eth_blink != 21'd0) eth_blink <= eth_blink - 21'd1;
+  wire led_eth = link_s[1] && eth_blink == 21'd0;
 
   //////////////////////////////////////////////////////////////////////////
   // HDMI: the ADV7511's 36-bit input, each colour in the top eight bits of
@@ -401,13 +525,13 @@ module ss20_vc707 #(
   reg [25:0] beat = 26'd0;
   always @(posedge clk_sys) beat <= beat + 26'd1;
 
-  assign GPIO_LED = {beat[25], hdmi_nack, media_error, led_user,
+  assign GPIO_LED = {beat[25], led_eth, media_error, led_user,
                      led_disk | media_busy, !reset, media_card, ddr_ready};
 
   // (not used on this board)
   wire unused_ok = &{1'b0, osd_pending, osd_ar, osd_scale, osd_ps2_key, rom_done, media_slots,
                      vid_ce, uart_rts, uart_dtr, kbd_led_status, kbd_led_use, audio_l, audio_r,
-                     sw_s1[7:4], hdmi_done, nc_dq, nc_a, nc_ba, nc_dqml,
+                     sw_s1[7:5], hdmi_done, hdmi_nack, gmii_tx_er, rxf_room, nc_dq, nc_a, nc_ba, nc_dqml,
                      nc_dqmh, nc_ncs, nc_nras, nc_ncas, nc_nwe, nc_cke};
 
 endmodule

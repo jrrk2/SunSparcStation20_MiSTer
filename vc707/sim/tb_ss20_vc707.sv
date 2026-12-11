@@ -43,6 +43,8 @@ module tb_ss20_vc707;
     .ddr3_reset_n, .ddr3_ck_p, .ddr3_ck_n, .ddr3_cke, .ddr3_cs_n, .ddr3_dm, .ddr3_odt,
     .USB_UART_TXD(uart_tx), .USB_UART_RXD(uart_rx),
     .SD_CLK(sd_clk), .SD_CMD(sd_cmd), .SD_DAT(sd_dat),
+    .SGMII_TX_P(), .SGMII_TX_N(), .SGMII_RX_P(1'b0), .SGMII_RX_N(1'b1), .SGMIICLK_Q0_P(1'b0), .SGMIICLK_Q0_N(1'b1),
+    .PHY_RESET(),
     .HDMI_D(hdmi_d), .HDMI_CLK(hdmi_clk), .HDMI_DE(hdmi_de), .HDMI_HSYNC(hdmi_hs), .HDMI_VSYNC(hdmi_vs),
     .HDMI_SPDIF(hdmi_spdif), .IIC_SCL_MAIN(scl), .IIC_SDA_MAIN(sda), .IIC_MUX_RESET_B(iic_rst),
     .GPIO_DIP_SW(dip), .GPIO_LED(led));

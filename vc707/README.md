@@ -12,8 +12,11 @@ screen when told to; with a card from `mkcard.sh` it found the disks at
 SCSI IDs 1 and 3 and the CD at 6, and NetBSD 11.0's install CD booted to
 its installer (`boot /iommu/sbus/espdma/esp/sd@6,0:d`; OpenBIOS's `cdrom`
 alias does not point at the CD). The default build, the card in SD mode
-on four data lines, meets timing and passes its benches and the top-level
-simulation, and has not been loaded on the board yet. Every new block has
+on four data lines, has since brought the same card up on the board and
+booted the installed NetBSD from it; and with the Ethernet in, NetBSD's
+`le0` took a DHCP lease and an IPv6 address on a gigabit switch (that
+bitstream's transmit clock was not constrained yet; the constraint is in
+now, and that build has not been on the board). Every new block has
 a bench (`rtl/tb/run.sh`); `vc707/sim/run.sh` runs this top level under
 Verilator.
 
@@ -29,7 +32,8 @@ Verilator.
 | the HDMI scaler | the ADV7511, 1024x768 direct (`adv7511_init`) |
 | the OSD | the DIP switches, read at reset |
 | PS/2 keyboard and mouse events | none: the console is ttya |
-| the network through Main, audio | none yet |
+| the network through Main | the board's gigabit PHY: `vc707_eth` serves the LANCE's frame mailbox as Main does, through `pkt_fifo`s to a MAC and an SGMII PHY (`rtl/vc707/eth/`, MIT and BSD) |
+| audio | none yet |
 
 The CPUs run at 60 MHz, as on the MiSTer. The pixel clock is 64.865 MHz
 (59.9 Hz) rather than 65: one MMCM makes both clocks from the board's
@@ -99,6 +103,11 @@ put it in first, or press the button after. It is driven in SD mode on
 four data lines at 15 MHz, one block a command (a few MB/s); `--spi`
 builds the SPI driver instead, about 1 MB/s.
 
+A card that has been used in SPI mode stays in it until it loses power:
+after loading an SD-mode bitstream over an SPI one (or the reverse is
+harmless), take the card out and put it back, then press `CPU_RESET`.
+LED 1 dark is the sign.
+
 ## Running
 
 1. Load `ss20_vc707.bit` (the Vivado hardware manager, or any JTAG tool).
@@ -115,6 +124,7 @@ DIP switches (SW2; on = 1), read at reset:
 | 1 | console on ttya (the UART) | console on the screen (no keyboard to go with it yet) |
 | 2 | autoboot | stop at `ok` |
 | 4:3 | memory 464 MB (off, off) | 256 MB (3 on), 128 MB (4 on), 64 MB (both) |
+| 5 | network on | no network |
 
 LEDs:
 
@@ -126,7 +136,7 @@ LEDs:
 | 3 | disk activity |
 | 4 | the machine's own LED (the Aux register) |
 | 5 | the SD card failed a block three times |
-| 6 | the HDMI transmitter does not answer on I2C |
+| 6 | the Ethernet link is up (dark for a moment at each frame) |
 | 7 | blinking: `clk_sys` runs |
 
 `CPU_RESET` resets the machine as the OSD's reset does on a MiSTer: memory
@@ -136,8 +146,11 @@ is cleared, the PROM image is kept, the card's partitions are read again.
 
 - A keyboard and mouse (the board has no PS/2 port; USB would need a host
   controller).
-- The network: the board's PHY is SGMII, which needs a transceiver and a
-  MAC behind `lance`'s frame interface in place of `eth_hps`.
+- The network at 10 or 100 Mb/s: only a gigabit link has been tried, and
+  the MAC is not told the speed the PHY negotiated.
+- The machine's Ethernet address from the board: it is the default
+  08:00:20:12:34:56 unless an NVRAM image says otherwise, so two boards on
+  one network need different NVRAM images.
 - Sound: the ADV7511 takes S/PDIF or I2S for HDMI audio.
 - The time of day: there is no clock to set the M48T08 from, so the PROM
   finds the date wrong at every power-up.

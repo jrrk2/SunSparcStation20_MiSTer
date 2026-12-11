@@ -49,6 +49,7 @@ verilator --binary --timing --timescale 1ns/1ps -j "${SIM_JOBS:-0}" \
     --top-module tb_ss20_vc707 --Mdir "$OBJ/obj" -o Vtb_ss20_vc707 \
     -Irtl/vc707/sdhost rtl/vc707/sdhost/sdhost.vlt rtl/vc707/sdhost/sd_*.v rtl/vc707/sdhost/sd_*.sv \
     "${SRCS[@]}" rtl/lib/async_fifo.sv rtl/vc707/*.sv vc707/ss20_vc707.sv \
+    rtl/vc707/eth/eth_mac_1g.sv rtl/vc707/eth/axis_gmii_rx.sv rtl/vc707/eth/axis_gmii_tx.sv rtl/vc707/eth/rgmii_lfsr.sv \
     vc707/sim/xilinx_sim.sv rtl/vc707/tb/tb_sd_native.sv rtl/tb/tb_pkg.sv vc707/sim/tb_ss20_vc707.sv \
     > "$OBJ/build.log" 2>&1 || { grep -v '^- ' "$OBJ/build.log" | tail -30; exit 1; }
 [ "$RUN" = 1 ] || exit 0

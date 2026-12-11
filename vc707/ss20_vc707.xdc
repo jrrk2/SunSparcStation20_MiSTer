@@ -30,6 +30,17 @@ set_property -dict {PACKAGE_PIN AU31 IOSTANDARD LVCMOS18 PULLUP TRUE} [get_ports
 set_property -dict {PACKAGE_PIN AV31 IOSTANDARD LVCMOS18 PULLUP TRUE} [get_ports {SD_DAT[2]}]
 set_property -dict {PACKAGE_PIN AT30 IOSTANDARD LVCMOS18 PULLUP TRUE} [get_ports {SD_DAT[3]}]
 
+# Ethernet: the 88E1111 (U50) on SGMII, the transceiver in MGT bank 113, its
+# 125 MHz reference from the ICS844021 (U2); the PHY's reset
+set_property PACKAGE_PIN AH8 [get_ports SGMIICLK_Q0_P]
+set_property PACKAGE_PIN AH7 [get_ports SGMIICLK_Q0_N]
+set_property PACKAGE_PIN AN2 [get_ports SGMII_TX_P]
+set_property PACKAGE_PIN AN1 [get_ports SGMII_TX_N]
+set_property PACKAGE_PIN AM8 [get_ports SGMII_RX_P]
+set_property PACKAGE_PIN AM7 [get_ports SGMII_RX_N]
+set_property -dict {PACKAGE_PIN AJ33 IOSTANDARD LVCMOS18} [get_ports PHY_RESET]
+create_clock -name eth_refclk -period 8.000 [get_ports SGMIICLK_Q0_P]
+
 # HDMI: the ADV7511 (U48), 36 data bits
 set_property -dict {PACKAGE_PIN AM22 IOSTANDARD LVCMOS18} [get_ports {HDMI_D[0]}]
 set_property -dict {PACKAGE_PIN AL22 IOSTANDARD LVCMOS18} [get_ports {HDMI_D[1]}]

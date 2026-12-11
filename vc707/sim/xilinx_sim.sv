@@ -47,6 +47,23 @@ module MMCME2_BASE #(
   always #8.333 CLKOUT1 = ~CLKOUT1;
 endmodule
 
+// The SGMII PHY with nothing on the other end: the GMII clocks run, the
+// link stays down, nothing is received.
+module liteeth_sgmii_phy (
+  input  wire clk_int, input wire rst_int, input wire sgmii_refclk_p, input wire sgmii_refclk_n,
+  output wire sgmii_txp, output wire sgmii_txn, input wire sgmii_rxp, input wire sgmii_rxn,
+  output logic gmii_tx_clk, input wire [7:0] gmii_txd, input wire gmii_tx_en,
+  output logic gmii_rx_clk, output wire [7:0] gmii_rxd, output wire gmii_rx_dv, output wire gmii_rx_er,
+  output wire link_up, output wire phy_ready
+);
+  initial begin gmii_tx_clk = 0; gmii_rx_clk = 0; end
+  always #4     gmii_tx_clk = ~gmii_tx_clk;
+  always #4.001 gmii_rx_clk = ~gmii_rx_clk;
+  assign {sgmii_txp, sgmii_txn} = 2'b10;
+  assign gmii_rxd = '0; assign gmii_rx_dv = 1'b0; assign gmii_rx_er = 1'b0;
+  assign link_up = 1'b0; assign phy_ready = 1'b1;
+endmodule
+
 // The MIG: 64-byte blocks kept in an associative array (a block never
 // written reads as zeros), commands taken most cycles, read data LAT
 // ui_clk cycles after its command, in order. No DDR3 pins are driven.

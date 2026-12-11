@@ -164,7 +164,7 @@ every change back, so `setenv` sticks.
 | `rtl/obio/` | the sun4m system devices: `slavio_timer`, `slavio_intctl`, `slavio_misc`, `m48t08`, `escc` |
 | `rtl/sun4m/` | the SBus and on-board devices: `ss20_msi` (IOMMU), `emc`, `dma2`, `esp` + `scsi_targets`, `lance`, `tcx`, `cs4231` (+ APC), `fdc82077`, `sun_kbd`, `sun_mouse`, `kbd_beep`; the FCode PROMs `tcx_fcode`, `cs4231_fcode`, `slote_fcode` |
 | `rtl/mister/` | the MiSTer side: `ddram_arb`, `sdram64`, `eth_hps`, `nvram_sd` |
-| `rtl/vc707/`, `vc707/` | the Xilinx VC707 port: the blocks in the framework's place (`mig_avl_bridge`, `vc707_media`, `sd_native`, `sd_card`, `boot_rom`, `adv7511_init`), the top level, constraints and build ([vc707/README.md](vc707/README.md)) |
+| `rtl/vc707/`, `vc707/` | the Xilinx VC707 port: the blocks in the framework's place (`mig_avl_bridge`, `vc707_media`, `sd_native`, `sd_card`, `vc707_eth`, `pkt_fifo`, `boot_rom`, `adv7511_init`), the top level, constraints and build ([vc707/README.md](vc707/README.md)) |
 | `rtl/pkg/`, `rtl/lib/`, `rtl/video/` | packages, RAM templates, the two-clock FIFO, the hang reporter, video timing |
 | `rtl/tb/` | `run.sh`: lint every module and run every block bench under Verilator |
 | `sim/` | Verilator harnesses: the whole machine (`build.sh`, `sim_main.cpp`, `run-*.sh`), the CPU module (`sim/cpu/`), the IU (`sim/iu/`) |
@@ -186,8 +186,8 @@ Not here, on purpose: Sun PROM images and anything reproduced from them.
 - OpenBIOS: `scripts/build-bios.sh` (a SPARC cross GCC and `xsltproc`).
 - The VC707 port: Vivado, `vc707/build.sh`
   ([vc707/README.md](vc707/README.md)); on the board OpenBIOS runs on the
-  UART and the HDMI screen and NetBSD 11's install CD boots from the SD
-  card.
+  UART and the HDMI screen, and NetBSD 11 installs to and boots from the
+  SD card and uses the network.
 - Benches: `rtl/tb/run.sh` (Verilator 5); the CPU suite in simulation:
   `sim/cpu/run.sh`; the whole machine: `sim/build.sh` and
   [sim/README.md](sim/README.md).
@@ -212,6 +212,9 @@ inspired us to write this core.
   only): the OpenCores SD card controller (Marek Czerski, Adam
   Edvardsson; CRC units by Kay Gorontzi), as lowRISC's VC707 board uses
   them.
+- **The Ethernet MAC and SGMII PHY** (`rtl/vc707/eth/`, VC707 port only):
+  Alex Forencich's verilog-ethernet 1G MAC and LiteEth's SGMII PCS
+  (EnjoyDigital), as Jonathan Kimmitt's VC707 projects use them.
 
 ## License
 
@@ -223,6 +226,8 @@ compatible with the GPL.
 
 The VC707 port's SD engines (`rtl/vc707/sdhost/`) are under the GNU LGPL
 2.1 or later ([rtl/vc707/sdhost/README.md](rtl/vc707/sdhost/README.md)),
-which is compatible with the GPL as well.
+which is compatible with the GPL as well; its Ethernet MAC and PHY
+(`rtl/vc707/eth/`) are under the MIT and BSD 2-Clause licences
+([rtl/vc707/eth/README.md](rtl/vc707/eth/README.md)).
 
 Sun's PROM images are Sun/Oracle copyright and are never committed.
