@@ -15,7 +15,11 @@ command -v verilator >/dev/null || { echo "verilator not found" >&2; exit 2; }
 
 # The RTL, packages first.
 pkgs=("$rtl"/pkg/*_pkg.sv)
-srcs=$(ls "$rtl"/lib/*.sv "$rtl"/mister/*.sv "$rtl"/obio/*.sv "$rtl"/cpu/*.sv "$rtl"/video/*.sv "$rtl"/machine/*.sv "$rtl"/sun4m/*.sv 2>/dev/null)
+srcs=$(ls "$rtl"/lib/*.sv "$rtl"/mister/*.sv "$rtl"/obio/*.sv "$rtl"/cpu/*.sv "$rtl"/video/*.sv "$rtl"/machine/*.sv "$rtl"/sun4m/*.sv "$rtl"/vc707/*.sv 2>/dev/null)
+
+# The SD host's bit engines (LGPL, kept as they came: rtl/vc707/sdhost): compiled
+# with what uses them, their own warnings waived by sdhost.vlt.
+sdhost="-I$rtl/vc707/sdhost $rtl/vc707/sdhost/sdhost.vlt $(ls "$rtl"/vc707/sdhost/sd_*.v "$rtl"/vc707/sdhost/sd_*.sv | tr '\n' ' ')"
 
 fail=0
 echo "== lint"
@@ -24,7 +28,7 @@ echo "== lint"
 # not use is not a fault of the module.
 for f in $srcs; do
   top=$(basename "$f" .sv)
-  verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module "$top" "${pkgs[@]}" $srcs >> "$obj/lint.log" 2>&1 || fail=1
+  verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module "$top" "${pkgs[@]}" $sdhost $srcs >> "$obj/lint.log" 2>&1 || fail=1
 done
 if grep -q '%Warning\|%Error' "$obj/lint.log"; then
   grep -v 'note: In instance' "$obj/lint.log"; fail=1
@@ -47,7 +51,7 @@ for tb in $tbs; do
   grep -q "^module $tb\b" "$src" || { echo "skipped: run by $(dirname "$src")/run.sh"; continue; }
   if ! verilator --binary --timing --timescale 1ns/1ps -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
         --top-module "$tb" --Mdir "$d" -o "V$tb" \
-        "${pkgs[@]}" "$here/tb_pkg.sv" $srcs "$src" > "$d.build.log" 2>&1; then
+        "${pkgs[@]}" "$here/tb_pkg.sv" $sdhost $srcs "$src" > "$d.build.log" 2>&1; then
     echo "build failed: see $d.build.log"
     grep -v 'note: In instance' "$d.build.log" | tail -25
     fail=1

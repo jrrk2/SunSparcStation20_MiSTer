@@ -160,11 +160,12 @@ every change back, so `setenv` sticks.
 | Path | What |
 |---|---|
 | `rtl/cpu/` | the CPU module: `iu` (pipeline) and its parts, `fpu` (`fp_unpack`, `fp_round`, `fp_divsqrt`), `srmmu`, `l1cache`, `cpu_module` (+ benches in `tb/`) |
-| `rtl/machine/` | the machine: `ss20_machine` (NCPU modules, default 2), `ss20_mbus`, `ss20_memctl`, `ss20_iobridge`, `ss20_loader`, `ss20_uart`, `ss20_osd`, `vram_sdram` |
+| `rtl/machine/` | the machine: `ss20_machine` (NCPU modules, default 2), `ss20_mbus`, `ss20_memctl`, `ss20_iobridge`, `ss20_loader`, `ss20_uart`, `ss20_osd`, `vram_sdram`, `vram_bram` |
 | `rtl/obio/` | the sun4m system devices: `slavio_timer`, `slavio_intctl`, `slavio_misc`, `m48t08`, `escc` |
 | `rtl/sun4m/` | the SBus and on-board devices: `ss20_msi` (IOMMU), `emc`, `dma2`, `esp` + `scsi_targets`, `lance`, `tcx`, `cs4231` (+ APC), `fdc82077`, `sun_kbd`, `sun_mouse`, `kbd_beep`; the FCode PROMs `tcx_fcode`, `cs4231_fcode`, `slote_fcode` |
 | `rtl/mister/` | the MiSTer side: `ddram_arb`, `sdram64`, `eth_hps`, `nvram_sd` |
-| `rtl/pkg/`, `rtl/lib/`, `rtl/video/` | packages, RAM templates, the hang reporter, video timing |
+| `rtl/vc707/`, `vc707/` | the Xilinx VC707 port: the blocks in the framework's place (`mig_avl_bridge`, `vc707_media`, `sd_native`, `sd_card`, `boot_rom`, `adv7511_init`), the top level, constraints and build ([vc707/README.md](vc707/README.md)) |
+| `rtl/pkg/`, `rtl/lib/`, `rtl/video/` | packages, RAM templates, the two-clock FIFO, the hang reporter, video timing |
 | `rtl/tb/` | `run.sh`: lint every module and run every block bench under Verilator |
 | `sim/` | Verilator harnesses: the whole machine (`build.sh`, `sim_main.cpp`, `run-*.sh`), the CPU module (`sim/cpu/`), the IU (`sim/iu/`) |
 | `tests/cpu/`, `tests/fpu/` | the bare-metal SPARC V8 / sun4m suite that runs as the boot PROM, with QEMU references; FPU vectors |
@@ -183,6 +184,10 @@ Not here, on purpose: Sun PROM images and anything reproduced from them.
 - The core: Quartus 17.0.2 Lite, `scripts/build.sh 20` (output in
   `output_files/`).
 - OpenBIOS: `scripts/build-bios.sh` (a SPARC cross GCC and `xsltproc`).
+- The VC707 port: Vivado, `vc707/build.sh`
+  ([vc707/README.md](vc707/README.md)); on the board OpenBIOS runs on the
+  UART and the HDMI screen and NetBSD 11's install CD boots from the SD
+  card.
 - Benches: `rtl/tb/run.sh` (Verilator 5); the CPU suite in simulation:
   `sim/cpu/run.sh`; the whole machine: `sim/build.sh` and
   [sim/README.md](sim/README.md).
@@ -203,13 +208,21 @@ inspired us to write this core.
   contributors).
 - **Wish7990** (`rtl/sun4m/wish7990_*.sv`, `rtl/pkg/wish7990_pkg.sv`):
   MelkhiorVintageComputing, the Am7990 LANCE core.
+- **The SD card controller's engines** (`rtl/vc707/sdhost/`, VC707 port
+  only): the OpenCores SD card controller (Marek Czerski, Adam
+  Edvardsson; CRC units by Kay Gorontzi), as lowRISC's VC707 board uses
+  them.
 
 ## License
 
 GPL version 2 ([LICENSE](LICENSE)); our own files are GPL-2.0-or-later.
 
-The one exception is **Wish7990**, under the MIT license
+The exceptions: **Wish7990**, under the MIT license
 ([rtl/sun4m/LICENSE.wish7990](rtl/sun4m/LICENSE.wish7990)), which is
 compatible with the GPL.
+
+The VC707 port's SD engines (`rtl/vc707/sdhost/`) are under the GNU LGPL
+2.1 or later ([rtl/vc707/sdhost/README.md](rtl/vc707/sdhost/README.md)),
+which is compatible with the GPL as well.
 
 Sun's PROM images are Sun/Oracle copyright and are never committed.

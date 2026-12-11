@@ -1,0 +1,3 @@
+`verilator_config
+// the LGPL SD engines are kept as they came: no lint
+lint_off -file "*/sdhost/sd_*"

@@ -71,6 +71,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/machine/ss20_machine.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/ddram_arb.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/sdram64.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/machine/vram_sdram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/machine/vram_bram.sv
 set_global_assignment -name QIP_FILE rtl/pll.qip
 set_global_assignment -name SDC_FILE SunSparcStation.sdc
 set_global_assignment -name SYSTEMVERILOG_FILE SunSparcStation.sv

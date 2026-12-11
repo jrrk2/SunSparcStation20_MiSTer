@@ -32,6 +32,10 @@ module ss20_machine #(
   parameter int CLK_HZ     = 55_000_000,
   parameter bit SKIP_CLEAR = 1'b0,       // simulation: its DDR model starts zeroed
   parameter int NCPU       = 2,          // CPU modules, MID 8 up (1 to 4; two fit the Cyclone V)
+  // the TCX's VRAM: 0 the MiSTer SDRAM module (vram_sdram + sdram64), 1
+  // block RAM (vram_bram), for a board without the module: the SDRAM blocks
+  // then idle and, with the sdram_* ports left open, synthesis drops them
+  parameter bit VRAM_BRAM  = 1'b0,
   // the hang reporter (rtl/lib/hang_dump.sv) on CPU 0: a line "#HANGC ..."
   // on ttya when it stops committing for 0.6 s, "#HANGT ..." when it runs
   // 4.9 s without a trap once interrupts and user code have run. Off by
@@ -310,12 +314,36 @@ module ss20_machine #(
   logic [7:0]  sd_be;
   logic [63:0] sd_wdata, sd_rdata;
   logic [1:0]  sd_rbeat;
+  // (u_vsd and u_sdram keep their places in the hierarchy whatever
+  // VRAM_BRAM says: the MiSTer build's netlist names do not move)
+  logic        ss_wait, ss_rdv, sv_wait, sv_rdv;     // the SDRAM's answers
+  logic [63:0] ss_dout, sv_dout;
+  logic        bs_wait, bs_rdv, bv_wait, bv_rdv;     // the block RAM's
+  logic [63:0] bs_dout, bv_dout;
+  assign sc_wait = VRAM_BRAM ? bs_wait : ss_wait;
+  assign sc_rdv  = VRAM_BRAM ? bs_rdv  : ss_rdv;
+  assign sc_dout = VRAM_BRAM ? bs_dout : ss_dout;
+  assign vr_wait = VRAM_BRAM ? bv_wait : sv_wait;
+  assign vr_rdv  = VRAM_BRAM ? bv_rdv  : sv_rdv;
+  assign vr_dout = VRAM_BRAM ? bv_dout : sv_dout;
+  generate if (VRAM_BRAM) begin : g_vram_bram
+    vram_bram u_vbr (
+      .clk, .rst,
+      .s_address(sc_addr), .s_burstcount(sc_bc), .s_read(sc_rd), .s_waitrequest(bs_wait),
+      .s_readdata(bs_dout), .s_readdatavalid(bs_rdv),
+      .v_address(vr_addr), .v_read(vr_rd), .v_write(vr_we), .v_writedata(vr_din), .v_byteenable(vr_be),
+      .v_waitrequest(bv_wait), .v_readdata(bv_dout), .v_readdatavalid(bv_rdv));
+  end else begin : g_no_vram_bram
+    assign {bs_wait, bs_rdv, bv_wait, bv_rdv} = '0;
+    assign bs_dout = '0;
+    assign bv_dout = '0;
+  end endgenerate
   vram_sdram u_vsd (
     .clk, .rst,
-    .s_address(sc_addr), .s_burstcount(sc_bc), .s_read(sc_rd), .s_waitrequest(sc_wait),
-    .s_readdata(sc_dout), .s_readdatavalid(sc_rdv),
-    .v_address(vr_addr), .v_read(vr_rd), .v_write(vr_we), .v_writedata(vr_din), .v_byteenable(vr_be),
-    .v_waitrequest(vr_wait), .v_readdata(vr_dout), .v_readdatavalid(vr_rdv),
+    .s_address(sc_addr), .s_burstcount(sc_bc), .s_read(sc_rd && !VRAM_BRAM), .s_waitrequest(ss_wait),
+    .s_readdata(ss_dout), .s_readdatavalid(ss_rdv),
+    .v_address(vr_addr), .v_read(vr_rd && !VRAM_BRAM), .v_write(vr_we && !VRAM_BRAM), .v_writedata(vr_din), .v_byteenable(vr_be),
+    .v_waitrequest(sv_wait), .v_readdata(sv_dout), .v_readdatavalid(sv_rdv),
     .ram_req(sd_req), .ram_we(sd_we), .ram_line(sd_line), .ram_addr(sd_addr), .ram_be(sd_be),
     .ram_wdata(sd_wdata), .ram_ack(sd_ack), .ram_wready(sd_wready), .ram_rvalid(sd_rvalid),
     .ram_rdata(sd_rdata));

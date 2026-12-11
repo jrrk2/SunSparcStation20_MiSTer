@@ -79,3 +79,6 @@ sim/*/obj_run.txt
 
 # The OpenBIOS boot ROM of a test build: our GPL build from bios/ (never a Sun PROM)
 !releases/boot.rom
+
+# VC707 build output (vc707/build.sh)
+build/

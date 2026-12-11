@@ -175,6 +175,7 @@ module srmmu
   logic        cam_bit [9];              // the entry's bit in row cam_row of slice s
   logic        cam_we;
   logic [3:0]  cam_row;
+  logic [5:0]  e_idx;                    // the entry the CAM rewrite is for (the engine, below)
   genvar gs;
   generate
     for (gs = 0; gs < 9; gs++) begin : g_cam
@@ -272,7 +273,6 @@ module srmmu
   logic [6:0]  ecnt;
   logic        e_reg;          // the operation is a register access: ack at its end
   logic        e_gone;         // ... which was abandoned (watchdog): no ack
-  logic [5:0]  e_idx;          // the entry the CAM rewrite is for
   logic [35:0] e_key;          // its {VA tag, CTX}
   logic [1:0]  e_lvl;
   logic        e_glob;         // ACC 6-7: any context

@@ -20,12 +20,19 @@ rules, compatibility contracts, architecture, phases, work queue.
 - SystemVerilog that both Quartus 17.0 and Verilator 5 accept; a unit
   bench for each block; comments in English.
 - `sys/` is the verbatim Template_MiSTer framework: do not edit it.
+- The VC707 port (`vc707/`, `rtl/vc707/`, [vc707/README.md](vc707/README.md))
+  wraps the same `ss20_machine`: a change to the machine's ports or to
+  `files.qip` must keep `vc707/ss20_vc707.sv` and `vc707/build.tcl` (which
+  reads `files.qip`) working. Board files stay Vivado-only; the blocks in
+  `rtl/vc707/` are plain SystemVerilog with benches like the rest.
 
 ## Tools (as set up on the original dev box; adjust per machine)
 
 - Quartus 17.0.2 Lite (`scripts/build.sh`); one flow at a time, restore
   the `.qsf` after Quartus rewrites it.
 - Verilator 5 and iverilog for benches and `sim/`.
+- Vivado 2021.1 (2020.2's synthesis crashes) with a licence for the
+  XC7VX485T, and the VC707 board files of any version, for `vc707/build.sh`.
 - QEMU 11.1.1 (`qemu-system-sparc`, built from source; Ubuntu's 8.2.2
   cannot install Solaris and has an `sdiv` bug) for the CPU suite's
   references and running the real PROMs.
