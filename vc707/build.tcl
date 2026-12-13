@@ -4,16 +4,19 @@
 # vc707/build.sh, which prepares the build directory (the PROM image as
 # boot_rom.mem, the MIG's project file mig_ddr3.prj) and passes:
 #
-#   vivado -mode batch -source vc707/build.tcl -tclargs BUILD_DIR ROM_BYTES NCPU STAGE SD_NATIVE CLK_MHZ
+#   vivado -mode batch -source vc707/build.tcl -tclargs BUILD_DIR ROM_BYTES NCPU STAGE SD_NATIVE CLK_MHZ LITEDRAM
 #
 # STAGE is synth (stop after synthesis: a check of the sources and a first
-# utilisation report) or bit (place, route, bitstream).
+# utilisation report) or bit (place, route, bitstream). LITEDRAM 1 builds
+# the open flow's design (SS20_LITEDRAM: LiteDRAM and the start-up program,
+# build.sh has put ddrinit/ and ddr3_pins.xdc in BUILD_DIR) and no MIG.
 #
 # The machine's sources are the ones files.qip lists for Quartus (under
 # rtl/, in its order: packages first), so this build cannot drift from the
 # MiSTer's; the board's own are added here.
 
-lassign $argv build rom_bytes ncpu stage sd_native clk_mhz
+lassign $argv build rom_bytes ncpu stage sd_native clk_mhz litedram
+if {$litedram eq ""} { set litedram 0 }
 set root  [file normalize [file join [file dirname [info script]] ..]]
 set build [file normalize $build]
 set part  xc7vx485tffg1761-2
@@ -22,6 +25,7 @@ set top   ss20_vc707
 create_project -in_memory -part $part
 set_param general.maxThreads 8
 
+if {!$litedram} {
 # ---------------------------------------------------------------- the MIG --
 set ipdir [file join $build ip]
 file mkdir $ipdir
@@ -33,6 +37,8 @@ set_property -dict [list \
     CONFIG.BOARD_MIG_PARAM {Custom}] [get_ips mig_ddr3]
 generate_target all [get_ips mig_ddr3]
 synth_ip [get_ips mig_ddr3]
+
+}
 
 # ------------------------------------------------------------ the sources --
 set fh [open [file join $root files.qip]]
@@ -49,17 +55,28 @@ foreach f [lsort [glob [file join $root rtl vc707 sdhost sd_*]]] {
 }
 # (the Ethernet MAC and SGMII PHY, MIT and BSD: rtl/vc707/eth/README.md)
 foreach f [lsort [glob [file join $root rtl vc707 eth *.sv] [file join $root rtl vc707 eth *.v]]] { lappend srcs $f }
+if {$litedram} { lappend srcs [file join $root rtl vc707 litedram litedram_core.v] }
 lappend srcs [file join $root vc707 ss20_vc707.sv]
 read_verilog -sv $srcs
 
 read_xdc [file join $root vc707 ss20_vc707.xdc]
+if {$litedram} {
+    read_xdc [file join $build ddr3_pins.xdc]
+    read_xdc [file join $root rtl vc707 litedram litedram_core.xdc]
+}
 read_xdc [file join $root vc707 ss20_vc707_timing.xdc]
 set_property PROCESSING_ORDER LATE [get_files ss20_vc707_timing.xdc]
 
 # --------------------------------------------------------------- the flow --
 set rom [file join $build boot_rom.mem]
+set extra {}
+if {$litedram} {
+    lappend extra -verilog_define SS20_LITEDRAM -verilog_define RAM_SDP_BIT_SPLIT \
+        -generic "DDRINIT_FILE=\"[file join $build ddrinit ddrinit.mem]\""
+}
 synth_design -top $top -part $part -include_dirs [file join $root rtl vc707 sdhost] \
-    -generic "ROM_FILE=\"$rom\"" -generic ROM_BYTES=$rom_bytes -generic NCPU=$ncpu -generic SD_NATIVE=$sd_native -generic CLK_MHZ=$clk_mhz
+    -generic "ROM_FILE=\"$rom\"" -generic ROM_BYTES=$rom_bytes -generic NCPU=$ncpu -generic SD_NATIVE=$sd_native -generic CLK_MHZ=$clk_mhz \
+    {*}$extra
 write_checkpoint -force [file join $build post_synth.dcp]
 report_utilization -file [file join $build post_synth_util.rpt]
 report_utilization -hierarchical -hierarchical_depth 3 -file [file join $build post_synth_util_hier.rpt]

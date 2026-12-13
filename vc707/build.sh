@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# vc707/build.sh [--rom FILE] [--ncpu N] [--spi] [--mhz N] [--synth] - build the VC707 bitstream.
+# vc707/build.sh [--rom FILE] [--ncpu N] [--spi] [--mhz N] [--litedram] [--synth] - build the VC707 bitstream.
 #
 #   --rom FILE   the boot PROM image built into the bitstream (default
 #                releases/boot.rom, OpenBIOS; up to 512 KB). A bitstream
@@ -12,6 +12,10 @@
 #   --mhz N      clk_sys, the machine's clock: 60 (default), 75, 80 or 100.
 #                Anything but 60 is an experiment and builds in
 #                build/vc707-N/
+#   --litedram   the open flow's design (vc707/synthgui) through Vivado:
+#                LiteDRAM and the start-up program in the MIG's place
+#                (SS20_LITEDRAM), no Xilinx IP; builds in build/vc707-litedram
+#                (-N for --mhz N), 30 MHz unless --mhz says otherwise
 #   --synth      stop after synthesis
 #
 # Vivado comes from VIVADO (the settings directory, e.g.
@@ -27,7 +31,8 @@ ROM="$ROOT/releases/boot.rom"
 NCPU=2
 STAGE=bit
 SD_NATIVE=1
-MHZ=60
+MHZ=
+LD=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --rom)   ROM="$2"; shift 2 ;;
@@ -35,7 +40,8 @@ while [ $# -gt 0 ]; do
         --spi)   SD_NATIVE=0; shift ;;
         --mhz)   MHZ="$2"; shift 2 ;;
         --synth) STAGE=synth; shift ;;
-        *) echo "usage: $0 [--rom FILE] [--ncpu N] [--spi] [--mhz N] [--synth]" >&2; exit 2 ;;
+        --litedram) LD=1; shift ;;
+        *) echo "usage: $0 [--rom FILE] [--ncpu N] [--spi] [--mhz N] [--litedram] [--synth]" >&2; exit 2 ;;
     esac
 done
 
@@ -46,9 +52,18 @@ fi
 command -v vivado >/dev/null || { echo "vivado not found: set VIVADO to its directory" >&2; exit 2; }
 VROOT="$(cd "$(dirname "$(command -v vivado)")/.." && pwd)"
 
-BUILD="$ROOT/build/vc707"
-[ "$MHZ" = 60 ] || BUILD="$BUILD-$MHZ"
-case "$MHZ" in 60|75|80|100) ;; *) echo "--mhz: 60, 75, 80 or 100" >&2; exit 2 ;; esac
+if [ "$LD" = 1 ]; then
+    MHZ=${MHZ:-30}
+    BUILD="$ROOT/build/vc707-litedram"
+    [ "$MHZ" = 30 ] || BUILD="$BUILD-$MHZ"
+    # (the VCO is 1200 MHz: any divisor of it up to 100)
+    { [ "$MHZ" -ge 10 ] && [ "$MHZ" -le 100 ] && [ $((1200 % MHZ)) = 0 ]; } || { echo "--mhz: a divisor of 1200, 10 to 100" >&2; exit 2; }
+else
+    MHZ=${MHZ:-60}
+    BUILD="$ROOT/build/vc707"
+    [ "$MHZ" = 60 ] || BUILD="$BUILD-$MHZ"
+    case "$MHZ" in 60|75|80|100) ;; *) echo "--mhz: 60, 75, 80 or 100" >&2; exit 2 ;; esac
+fi
 mkdir -p "$BUILD"
 
 # the PROM image as $readmemh words in hps_io's layout: the byte at the even
@@ -68,6 +83,12 @@ print(n)
 PY
 )
 
+if [ "$LD" = 1 ]; then
+    # the start-up program (vc707/ddrinit), and the DDR3's pins as the open
+    # flow has them, one-bit ports named as Vivado names them
+    python3 "$ROOT/vc707/ddrinit/build.py" --out "$BUILD/ddrinit" > /dev/null
+    sed -E 's/\{(ddr3_(ck_p|ck_n|cke|cs_n|odt))\}/{\1[0]}/' "$ROOT/vc707/synthgui/ddr3_pins.xdc" > "$BUILD/ddr3_pins.xdc"
+else
 # the MIG's project: the board's, with our changes
 # (VC707_MIG_PRJ names it; else this Vivado's board files; else those of
 # another version installed beside it: 2021.1 ships without them)
@@ -97,7 +118,9 @@ sub(r'<UIExtraClocks>.*?</UIExtraClocks>', '<UIExtraClocks>0</UIExtraClocks>')
 open(sys.argv[2], 'w').write(s)
 PY
 
+fi
+
 cd "$BUILD"
 echo "ROM $ROM ($ROM_BYTES bytes), $NCPU CPU modules, stage $STAGE, $(vivado -version | head -1)"
 vivado -mode batch -nojournal -log "$BUILD/vivado_$STAGE.log" \
-    -source "$ROOT/vc707/build.tcl" -tclargs "$BUILD" "$ROM_BYTES" "$NCPU" "$STAGE" "$SD_NATIVE" "$MHZ"
+    -source "$ROOT/vc707/build.tcl" -tclargs "$BUILD" "$ROM_BYTES" "$NCPU" "$STAGE" "$SD_NATIVE" "$MHZ" "$LD"

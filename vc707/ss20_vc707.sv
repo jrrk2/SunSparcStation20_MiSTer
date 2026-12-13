@@ -54,7 +54,8 @@ module ss20_vc707 #(
   parameter int NCPU      = 2,
   parameter int CLK_MHZ   = 60,               // clk_sys: a divisor of 1200 (60, 75, 80, 100)
   parameter bit SD_NATIVE = 1'b1,             // the card in SD mode on four lines; 0: SPI mode
-  parameter bit SIM       = 1'b0              // simulation: no memory clear, short waits
+  parameter bit SIM       = 1'b0,             // simulation: no memory clear, short waits
+  parameter     DDRINIT_FILE = "ddrinit.mem"  // SS20_LITEDRAM: the DDR3 start-up program (vc707/ddrinit)
 )(
   input  wire        SYSCLK_P,
   input  wire        SYSCLK_N,
@@ -111,22 +112,40 @@ module ss20_vc707 #(
   //////////////////////////////////////////////////////////////////////////
   // Clocks
 
-  wire clk200_in, clk200;
+  wire clk200_in;
   IBUFDS u_sysclk (.I(SYSCLK_P), .IB(SYSCLK_N), .O(clk200_in));
+
+  // The machine's MMCM runs from the board's 200 MHz, or in the open flow
+  // from the LiteDRAM core's 100 MHz user clock (the core's own PLL then
+  // has the 200 MHz input to itself, as nextpnr wants it): the VCO is at
+  // 1200 MHz either way.
+  wire ui_clk, ui_rst;
+`ifdef SS20_LITEDRAM
+  localparam real MMCM_IN_NS = 10.000;
+  localparam real MMCM_MULT  = 12.000;
+  wire mmcm_in  = ui_clk;
+  wire mmcm_rst = ui_rst;
+`else
+  localparam real MMCM_IN_NS = 5.000;
+  localparam real MMCM_MULT  = 6.000;
+  wire clk200;
   BUFG   u_clk200 (.I(clk200_in), .O(clk200));
+  wire mmcm_in  = clk200;
+  wire mmcm_rst = 1'b0;
+`endif
 
   wire mmcm_fb, mmcm_locked, clk_sys_u, clk_vid_u, clk_sys, clk_vid;
   MMCME2_BASE #(
-    .CLKIN1_PERIOD(5.000),
+    .CLKIN1_PERIOD(MMCM_IN_NS),
     .DIVCLK_DIVIDE(1),
-    .CLKFBOUT_MULT_F(6.000),                  // VCO 1200 MHz
+    .CLKFBOUT_MULT_F(MMCM_MULT),              // VCO 1200 MHz
     .CLKOUT0_DIVIDE_F(18.500),                // 64.865 MHz
     .CLKOUT1_DIVIDE(1200 / CLK_MHZ)           // 60 MHz as it comes
   ) u_mmcm (
-    .CLKIN1(clk200), .CLKFBIN(mmcm_fb), .CLKFBOUT(mmcm_fb), .CLKFBOUTB(),
+    .CLKIN1(mmcm_in), .CLKFBIN(mmcm_fb), .CLKFBOUT(mmcm_fb), .CLKFBOUTB(),
     .CLKOUT0(clk_vid_u), .CLKOUT0B(), .CLKOUT1(clk_sys_u), .CLKOUT1B(),
     .CLKOUT2(), .CLKOUT2B(), .CLKOUT3(), .CLKOUT3B(), .CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
-    .LOCKED(mmcm_locked), .PWRDWN(1'b0), .RST(1'b0));
+    .LOCKED(mmcm_locked), .PWRDWN(1'b0), .RST(mmcm_rst));
   BUFG u_clk_sys (.I(clk_sys_u), .O(clk_sys));
   BUFG u_clk_vid (.I(clk_vid_u), .O(clk_vid));
 
@@ -134,9 +153,11 @@ module ss20_vc707 #(
   // Resets
 
   // the MIG's: a while after configuration
+`ifndef SS20_LITEDRAM
   reg [15:0] mig_por = 16'd0;
   always @(posedge clk200) if (!mig_por[15]) mig_por <= mig_por + 16'd1;
   wire mig_rst = !mig_por[15];
+`endif
 
   // power-up in clk_sys
   (* ASYNC_REG = "TRUE" *) reg [3:0] por_s = 4'hF;
@@ -153,8 +174,9 @@ module ss20_vc707 #(
 
   // the machine's: also until the card's partitions are mounted
   wire media_ready;
+  wire ho_hold;                               // the DDR3 hand-over (SS20_LITEDRAM, below)
   reg  reset = 1'b1;
-  always @(posedge clk_sys) reset <= btn_rst || !media_ready;
+  always @(posedge clk_sys) reset <= btn_rst || !media_ready || ho_hold;
 
   //////////////////////////////////////////////////////////////////////////
   // The options: the DIP switches as the OSD's status word
@@ -193,8 +215,9 @@ module ss20_vc707 #(
   wire [26:0] ioctl_addr;
   wire [15:0] ioctl_dout;
 
+  wire rom_again;                             // send the PROM again (the DDR3 hand-over)
   boot_rom #(.ROM_FILE(ROM_FILE), .ROM_BYTES(ROM_BYTES)) u_rom (
-    .clk(clk_sys), .rst(por),
+    .clk(clk_sys), .rst(por || rom_again),
     .ioctl_download_o(ioctl_download), .ioctl_index_o(ioctl_index), .ioctl_wr_o(ioctl_wr),
     .ioctl_addr_o(ioctl_addr), .ioctl_dout_o(ioctl_dout), .ioctl_wait_i(ioctl_wait),
     .done_o(rom_done));
@@ -211,16 +234,20 @@ module ss20_vc707 #(
 
   wire       sd_cmd_o, sd_cmd_oe;
   wire [3:0] sd_dat_o, sd_dat_oe;
-  assign SD_CMD = sd_cmd_oe ? sd_cmd_o : 1'bz;
+  // the card's lines through IOBUFs (T high: the pin floats), which both
+  // Vivado and the open flow place as they are
+  wire       sd_cmd_i;
+  wire [3:0] sd_dat_i;
+  IOBUF u_sd_cmd (.IO(SD_CMD), .I(sd_cmd_o), .T(!sd_cmd_oe), .O(sd_cmd_i));
   genvar gd;
   generate for (gd = 0; gd < 4; gd = gd + 1) begin : g_sd_dat
-    assign SD_DAT[gd] = sd_dat_oe[gd] ? sd_dat_o[gd] : 1'bz;
+    IOBUF u_sd_dat (.IO(SD_DAT[gd]), .I(sd_dat_o[gd]), .T(!sd_dat_oe[gd]), .O(sd_dat_i[gd]));
   end endgenerate
 
   vc707_media #(.CLK_HZ(CLK_HZ), .NATIVE(SD_NATIVE), .SIMU(SIM)) u_media (
     .clk(clk_sys), .rst(btn_rst),
-    .sd_clk_o(SD_CLK), .sd_cmd_o(sd_cmd_o), .sd_cmd_oe_o(sd_cmd_oe), .sd_cmd_i(SD_CMD),
-    .sd_dat_o(sd_dat_o), .sd_dat_oe_o(sd_dat_oe), .sd_dat_i(SD_DAT),
+    .sd_clk_o(SD_CLK), .sd_cmd_o(sd_cmd_o), .sd_cmd_oe_o(sd_cmd_oe), .sd_cmd_i(sd_cmd_i),
+    .sd_dat_o(sd_dat_o), .sd_dat_oe_o(sd_dat_oe), .sd_dat_i(sd_dat_i),
     .ready_o(media_ready), .card_o(media_card), .slots_o(media_slots), .busy_o(media_busy),
     .error_o(media_error),
     .img_mounted_o(img_mounted), .img_readonly_o(img_readonly), .img_size_o(img_size),
@@ -337,7 +364,7 @@ module ss20_vc707 #(
   //////////////////////////////////////////////////////////////////////////
   // DDR3
 
-  wire         ui_clk, ui_rst, calib;
+  wire         calib;
   wire  [27:0] app_addr;
   wire   [2:0] app_cmd;
   wire         app_en, app_rdy, app_wdf_wren, app_wdf_end, app_wdf_rdy, app_rd_data_valid;
@@ -373,17 +400,118 @@ module ss20_vc707 #(
     .s_write(br_wr), .s_writedata(br_wd), .s_byteenable(br_be), .s_readdata(br_q),
     .s_readdatavalid(br_rdv));
 
+  // the bridge's own port: the arbiter's, or in the open flow litedram_boot's
+  wire        bb_wait, bb_rd, bb_wr, bb_rdv;
+  wire [28:0] bb_addr;
+  wire [63:0] bb_wd, bb_q;
+  wire  [7:0] bb_be, bb_bc;
+  wire        ddr_up;                         // the machine may use the DDR3 (LED 0)
+
+`ifdef SS20_LITEDRAM
+  // Until the LiteDRAM core is initialised the machine runs the start-up
+  // program (vc707/ddrinit) from litedram_boot, which levels the memory
+  // through the core's control port; then the program asks for the
+  // hand-over: the machine is held in reset, the port goes through, the
+  // PROM is sent again (now into the DDR3), and once it is in the machine
+  // starts as on the MIG build. LED 0 lights at the hand-over.
+  wire        lb_req, lb_pass;
+  wire [29:0] wb_adr;
+  wire [31:0] wb_dat_w, wb_dat_r;
+  wire  [3:0] wb_sel;
+  wire        wb_cyc, wb_stb, wb_we, wb_ack, wb_err;
+  reg   [7:0] ho_cnt = 8'd0;
+  reg         ho_go = 1'b0, ho_rom = 1'b0, ho_wait = 1'b0;
+  always @(posedge clk_sys) begin
+    if (por) begin
+      ho_cnt <= 8'd0; ho_go <= 1'b0; ho_rom <= 1'b0; ho_wait <= 1'b0;
+    end else begin
+      ho_rom <= 1'b0;
+      // asked: the machine in reset for a while, then the shim goes through
+      if (lb_req && !lb_pass && !ho_go) begin
+        ho_cnt <= ho_cnt + 8'd1;
+        if (&ho_cnt) ho_go <= 1'b1;
+      end
+      // through: the PROM again, the machine held until it is in
+      if (lb_pass && !ho_wait && !ho_rom && ho_go) begin ho_rom <= 1'b1; ho_wait <= 1'b1; end
+      if (ho_wait && !ho_rom && rom_done) begin ho_wait <= 1'b0; ho_go <= 1'b0; end
+    end
+  end
+  assign ho_hold   = (lb_req && !lb_pass) || ho_go;
+  assign rom_again = ho_rom;
+  assign ddr_up    = lb_pass;
+
+  litedram_boot #(.ROM_FILE(DDRINIT_FILE)) u_lboot (
+    .clk(clk_sys), .rst(por),
+    .s_waitrequest(br_wait), .s_burstcount(br_bc), .s_address(br_addr), .s_read(br_rd),
+    .s_write(br_wr), .s_writedata(br_wd), .s_byteenable(br_be), .s_readdata(br_q),
+    .s_readdatavalid(br_rdv),
+    .m_waitrequest(bb_wait), .m_burstcount(bb_bc), .m_address(bb_addr), .m_read(bb_rd),
+    .m_write(bb_wr), .m_writedata(bb_wd), .m_byteenable(bb_be), .m_readdata(bb_q),
+    .m_readdatavalid(bb_rdv),
+    .req_o(lb_req), .pass_i(ho_go), .pass_o(lb_pass),
+    .wb_clk(ui_clk), .wb_rst(ui_rst), .wb_adr(wb_adr), .wb_dat_w(wb_dat_w), .wb_sel(wb_sel),
+    .wb_cyc(wb_cyc), .wb_stb(wb_stb), .wb_we(wb_we), .wb_dat_r(wb_dat_r), .wb_ack(wb_ack),
+    .wb_err(wb_err));
+`else
+  assign {bb_bc, bb_addr, bb_rd, bb_wr, bb_wd, bb_be} = {br_bc, br_addr, br_rd, br_wr, br_wd, br_be};
+  assign {br_wait, br_q, br_rdv} = {bb_wait, bb_q, bb_rdv};
+  assign ho_hold   = 1'b0;
+  assign rom_again = 1'b0;
+  assign ddr_up    = ddr_ready;
+`endif
+
   mig_avl_bridge u_bridge (
     .clk(clk_sys), .rst(brst_s[3]),
-    .avl_waitrequest(br_wait), .avl_burstcount(br_bc), .avl_address(br_addr),
-    .avl_read(br_rd), .avl_write(br_wr), .avl_writedata(br_wd), .avl_byteenable(br_be),
-    .avl_readdata(br_q), .avl_readdatavalid(br_rdv), .ready_o(ddr_ready),
+    .avl_waitrequest(bb_wait), .avl_burstcount(bb_bc), .avl_address(bb_addr),
+    .avl_read(bb_rd), .avl_write(bb_wr), .avl_writedata(bb_wd), .avl_byteenable(bb_be),
+    .avl_readdata(bb_q), .avl_readdatavalid(bb_rdv), .ready_o(ddr_ready),
     .ui_clk(ui_clk), .ui_rst(ui_rst), .init_calib_complete(calib),
     .app_addr(app_addr), .app_cmd(app_cmd), .app_en(app_en), .app_rdy(app_rdy),
     .app_wdf_data(app_wdf_data), .app_wdf_mask(app_wdf_mask), .app_wdf_wren(app_wdf_wren),
     .app_wdf_end(app_wdf_end), .app_wdf_rdy(app_wdf_rdy), .app_rd_data(app_rd_data),
     .app_rd_data_valid(app_rd_data_valid));
 
+`ifdef SS20_LITEDRAM
+  // The open flow (vc707/synthgui): a LiteDRAM core in the MIG's place
+  // (BSD; rtl/vc707/litedram, generated by its gen.sh: the Virtex-7 DDR3
+  // PHY and controller, no CPU inside, initialised by the machine through
+  // litedram_boot). Its user clock is 100 MHz; litedram_ui gives its
+  // native port the MIG's handshake. The bridge is let through as soon as
+  // the core is out of reset: litedram_boot decides who reaches it.
+  wire [23:0]  ld_cmd_addr;
+  wire         ld_cmd_we, ld_cmd_valid, ld_cmd_ready, ld_wdata_valid, ld_wdata_ready;
+  wire         ld_rdata_valid, ld_rdata_ready;
+  wire [511:0] ld_wdata, ld_rdata;
+  wire [63:0]  ld_wdata_we;
+  assign calib = 1'b1;
+
+  litedram_ui u_ldui (
+    .clk(ui_clk), .rst(ui_rst),
+    .app_addr(app_addr), .app_cmd(app_cmd), .app_en(app_en), .app_rdy(app_rdy),
+    .app_wdf_data(app_wdf_data), .app_wdf_mask(app_wdf_mask), .app_wdf_rdy(app_wdf_rdy),
+    .app_rd_data(app_rd_data), .app_rd_data_valid(app_rd_data_valid),
+    .cmd_addr(ld_cmd_addr), .cmd_we(ld_cmd_we), .cmd_valid(ld_cmd_valid), .cmd_ready(ld_cmd_ready),
+    .wdata_data(ld_wdata), .wdata_we(ld_wdata_we), .wdata_valid(ld_wdata_valid), .wdata_ready(ld_wdata_ready),
+    .rdata_data(ld_rdata), .rdata_valid(ld_rdata_valid), .rdata_ready(ld_rdata_ready));
+
+  litedram_core u_litedram (
+    .clk(clk200_in), .rst(1'b0),
+    .ddram_a(ddr3_addr), .ddram_ba(ddr3_ba), .ddram_ras_n(ddr3_ras_n), .ddram_cas_n(ddr3_cas_n),
+    .ddram_we_n(ddr3_we_n), .ddram_reset_n(ddr3_reset_n), .ddram_clk_p(ddr3_ck_p), .ddram_clk_n(ddr3_ck_n),
+    .ddram_cke(ddr3_cke), .ddram_cs_n(ddr3_cs_n), .ddram_dm(ddr3_dm), .ddram_odt(ddr3_odt),
+    .ddram_dq(ddr3_dq), .ddram_dqs_p(ddr3_dqs_p), .ddram_dqs_n(ddr3_dqs_n),
+    .init_done(), .init_error(), .pll_locked(),
+    .wb_ctrl_adr(wb_adr), .wb_ctrl_dat_w(wb_dat_w), .wb_ctrl_dat_r(wb_dat_r), .wb_ctrl_sel(wb_sel),
+    .wb_ctrl_cyc(wb_cyc), .wb_ctrl_stb(wb_stb), .wb_ctrl_we(wb_we), .wb_ctrl_ack(wb_ack),
+    .wb_ctrl_err(wb_err), .wb_ctrl_cti(3'b000), .wb_ctrl_bte(2'b00),
+    .user_clk(ui_clk), .user_rst(ui_rst),
+    .user_port_native_0_cmd_addr(ld_cmd_addr), .user_port_native_0_cmd_we(ld_cmd_we),
+    .user_port_native_0_cmd_valid(ld_cmd_valid), .user_port_native_0_cmd_ready(ld_cmd_ready),
+    .user_port_native_0_wdata_data(ld_wdata), .user_port_native_0_wdata_we(ld_wdata_we),
+    .user_port_native_0_wdata_valid(ld_wdata_valid), .user_port_native_0_wdata_ready(ld_wdata_ready),
+    .user_port_native_0_rdata_data(ld_rdata), .user_port_native_0_rdata_valid(ld_rdata_valid),
+    .user_port_native_0_rdata_ready(ld_rdata_ready));
+`else
   mig_ddr3 u_mig (
     .ddr3_dq(ddr3_dq), .ddr3_dqs_n(ddr3_dqs_n), .ddr3_dqs_p(ddr3_dqs_p),
     .ddr3_addr(ddr3_addr), .ddr3_ba(ddr3_ba), .ddr3_ras_n(ddr3_ras_n), .ddr3_cas_n(ddr3_cas_n),
@@ -399,6 +527,7 @@ module ss20_vc707 #(
     .app_sr_active(), .app_ref_ack(), .app_zq_ack(),
     .ui_clk(ui_clk), .ui_clk_sync_rst(ui_rst), .init_calib_complete(calib),
     .device_temp());
+`endif
 
   //////////////////////////////////////////////////////////////////////////
   // Ethernet. The machine's LANCE ends at eth_hps's frame mailbox in the
@@ -455,7 +584,7 @@ module ss20_vc707 #(
 
   wire       et_v, et_l, et_room, er_v, er_l, er_rdy, eth_txf, eth_rxf;
   wire [7:0] et_d, er_d;
-  wire       eth_rst = por || brst_s[3];
+  wire       eth_rst = por || brst_s[3] || !ddr_up;
 
   pkt_fifo u_txfifo (
     .wclk(clk_sys), .wrst(eth_rst), .w_valid_i(et_v), .w_data_i(et_d), .w_last_i(et_l), .w_bad_i(1'b0),
@@ -512,12 +641,12 @@ module ss20_vc707 #(
   ODDR #(.DDR_CLK_EDGE("SAME_EDGE")) u_hdmi_clk (
     .Q(HDMI_CLK), .C(clk_vid), .CE(1'b1), .D1(1'b0), .D2(1'b1), .R(1'b0), .S(1'b0));
 
-  wire scl_t, sda_t, hdmi_done, hdmi_nack;
+  wire scl_t, sda_t, sda_i, hdmi_done, hdmi_nack;
   adv7511_init #(.CLK_HZ(CLK_HZ)) u_hdmi_init (
-    .clk(clk_sys), .rst(por), .scl_t_o(scl_t), .sda_t_o(sda_t), .sda_i(IIC_SDA_MAIN),
+    .clk(clk_sys), .rst(por), .scl_t_o(scl_t), .sda_t_o(sda_t), .sda_i(sda_i),
     .done_o(hdmi_done), .nack_o(hdmi_nack));
-  assign IIC_SCL_MAIN    = scl_t ? 1'bz : 1'b0;
-  assign IIC_SDA_MAIN    = sda_t ? 1'bz : 1'b0;
+  IOBUF u_iic_scl (.IO(IIC_SCL_MAIN), .I(1'b0), .T(scl_t), .O());
+  IOBUF u_iic_sda (.IO(IIC_SDA_MAIN), .I(1'b0), .T(sda_t), .O(sda_i));
   assign IIC_MUX_RESET_B = 1'b1;
 
   //////////////////////////////////////////////////////////////////////////
@@ -527,7 +656,7 @@ module ss20_vc707 #(
   always @(posedge clk_sys) beat <= beat + 26'd1;
 
   assign GPIO_LED = {beat[25], led_eth, media_error, led_user,
-                     led_disk | media_busy, !reset, media_card, ddr_ready};
+                     led_disk | media_busy, !reset, media_card, ddr_up};
 
   // (not used on this board)
   wire unused_ok = &{1'b0, osd_pending, osd_ar, osd_scale, osd_ps2_key, rom_done, media_slots,

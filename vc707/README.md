@@ -76,6 +76,14 @@ The DDR3 controller is generated at build time from the board files of
 your Vivado (`data/boards/board_files/vc707/*/mig.prj`), changed to the
 native user interface with the clock taken from the top level.
 
+## Without Vivado
+
+[synthgui/README.md](synthgui/README.md): the same top built by synthgui's
+open flow (Verilator's mapper, nextpnr, prjxray), with LiteDRAM in the
+MIG's place and the machine's own CPU levelling the DDR3 before it starts
+the PROM. `python3 vc707/synthgui/make_project.py` writes the project. On
+the board it runs SunOS 4.1.4 and NetBSD, with no Vivado in the flow.
+
 ## The SD card
 
 The machine's four image slots are the four primary partitions of the

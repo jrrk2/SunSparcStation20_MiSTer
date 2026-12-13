@@ -37,7 +37,13 @@ module tb_ss20_vc707;
   wire        ddr3_ras_n, ddr3_cas_n, ddr3_we_n, ddr3_reset_n;
   wire [0:0]  ddr3_ck_p, ddr3_ck_n, ddr3_cke, ddr3_cs_n, ddr3_odt;
 
-  ss20_vc707 #(.ROM_FILE("build/vc707/sim/boot_rom.mem"), .ROM_BYTES(`ROM_BYTES), .SIM(1'b1)) dut (
+`ifdef GATE
+  // a mapped netlist (vc707/sim/gate.sh): its parameters were fixed when it was mapped
+  ss20_vc707 dut (
+`else
+  ss20_vc707 #(.ROM_FILE("build/vc707/sim/boot_rom.mem"), .ROM_BYTES(`ROM_BYTES), .SIM(1'b1),
+               .DDRINIT_FILE("build/vc707/sim/ddrinit.mem")) dut (
+`endif
     .SYSCLK_P(clk200), .SYSCLK_N(!clk200), .CPU_RESET(cpu_reset),
     .ddr3_dq, .ddr3_dqs_n, .ddr3_dqs_p, .ddr3_addr, .ddr3_ba, .ddr3_ras_n, .ddr3_cas_n, .ddr3_we_n,
     .ddr3_reset_n, .ddr3_ck_p, .ddr3_ck_n, .ddr3_cke, .ddr3_cs_n, .ddr3_dm, .ddr3_odt,
@@ -99,6 +105,12 @@ module tb_ss20_vc707;
   // +status: where the machine is, every 2M cycles of the 200 MHz clock
   logic status_on;
   longint commits;
+  initial status_on = $test$plusargs("status");
+`ifdef GATE
+  // (a netlist has no hierarchy to look into: the LEDs only)
+  always @(posedge clk200)
+    if (status_on && cycles % 2_000_000 == 0) $display("[tb] %0d: LEDs %b", cycles, led);
+`else
   // the DDR port: reads, and the clk_sys cycles from a read's acceptance to its first word
   longint n_reads, lat_sum, n_writes;
   int     lat;
@@ -114,7 +126,18 @@ module tb_ss20_vc707;
   end
   initial commits = 0;
   always @(posedge dut.clk_sys) if (dut.machine.dbg_commit[0]) commits <= commits + 1;
-  initial status_on = $test$plusargs("status");
+
+`ifdef SS20_LITEDRAM
+  // +lbtrace=N: from cycle N, every command and read beat on litedram_boot's
+  // machine side (the open flow's DDR3 start-up)
+  longint lbtrace;
+  initial if (!$value$plusargs("lbtrace=%d", lbtrace)) lbtrace = -1;
+  always @(posedge dut.clk_sys) if (lbtrace >= 0 && cycles >= lbtrace) begin
+    if (dut.br_rd && !dut.br_wait) $display("[lb] %0d R %07x n%0d", cycles, dut.br_addr, dut.br_bc);
+    if (dut.br_wr && !dut.br_wait) $display("[lb] %0d W %07x %016x be %02x", cycles, dut.br_addr, dut.br_wd, dut.br_be);
+    if (dut.br_rdv)                $display("[lb] %0d D %016x", cycles, dut.br_q);
+  end
+`endif
   always @(posedge clk200)
     if (status_on && cycles % 2_000_000 == 0)
       $display("[tb] %0d: LEDs %b loader %0d run %b rom_done %b pc %08x tt %02x, %0d instructions",
@@ -124,6 +147,7 @@ module tb_ss20_vc707;
     if (status_on && cycles % 2_000_000 == 0 && n_reads != 0)
       $display("[tb]   DDR: %0d reads, %0d cycles to the first word on average, %0d writes",
                n_reads, lat_sum / n_reads, n_writes);
+`endif
   always @(posedge clk200) if (status_on && cycles % 2_000_000 == 1) $fflush();
 
   initial begin

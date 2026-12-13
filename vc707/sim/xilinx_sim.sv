@@ -27,6 +27,11 @@ module ODDR #(parameter DDR_CLK_EDGE = "SAME_EDGE") (
 endmodule
 
 // CLKOUT0 64.865 MHz, CLKOUT1 60 MHz, whatever the parameters say
+module IOBUF (inout wire IO, input wire I, input wire T, output wire O);
+  assign IO = T ? 1'bz : I;
+  assign O  = IO;
+endmodule
+
 module MMCME2_BASE #(
   parameter real CLKIN1_PERIOD = 5.0, parameter int DIVCLK_DIVIDE = 1, parameter real CLKFBOUT_MULT_F = 6.0,
   parameter real CLKOUT0_DIVIDE_F = 18.5, parameter int CLKOUT1_DIVIDE = 20

@@ -25,6 +25,12 @@ rules, compatibility contracts, architecture, phases, work queue.
   `files.qip` must keep `vc707/ss20_vc707.sv` and `vc707/build.tcl` (which
   reads `files.qip`) working. Board files stay Vivado-only; the blocks in
   `rtl/vc707/` are plain SystemVerilog with benches like the rest.
+  The open flow (`vc707/synthgui/`) builds that top with `SS20_LITEDRAM`
+  through synthgui's structural mapper, which takes less SystemVerilog
+  than the simulators: no write to a part of an array element at a
+  computed offset, no assignment to one field of an array's element, no
+  inferred tristate at a pin (use `IOBUF`). Map a changed block with it
+  (`make_project.py`, then `--run synth`) as well as running its bench.
 
 ## Tools (as set up on the original dev box; adjust per machine)
 
@@ -33,6 +39,10 @@ rules, compatibility contracts, architecture, phases, work queue.
 - Verilator 5 and iverilog for benches and `sim/`.
 - Vivado 2021.1 (2020.2's synthesis crashes) with a licence for the
   XC7VX485T, and the VC707 board files of any version, for `vc707/build.sh`.
+- synthgui (`~/synthgui`, its `build-deps/`: Verilator's mapper, nextpnr,
+  prjxray, openFPGALoader) for `vc707/synthgui/`; LLVM's clang with the
+  SPARC target for `vc707/ddrinit`. LiteX, LiteDRAM and Migen only to
+  regenerate `rtl/vc707/litedram` (its `gen.sh`).
 - QEMU 11.1.1 (`qemu-system-sparc`, built from source; Ubuntu's 8.2.2
   cannot install Solaris and has an `sdiv` bug) for the CPU suite's
   references and running the real PROMs.
