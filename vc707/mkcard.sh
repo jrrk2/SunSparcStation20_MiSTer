@@ -48,6 +48,24 @@ for f in "$DISK" "$DISK2" "$CD" "$NVRAM"; do
 done
 [ -z "$NVRAM" ] || [ "$(stat -c %s "$NVRAM")" = 8192 ] || { echo "$NVRAM is not 8192 bytes" >&2; exit 2; }
 
+# an image into a partition, then read back from the card itself and
+# compared. Both ways bypass the page cache (direct I/O, and the device's
+# buffers dropped in between): a reader that loses writes while it resets
+# still reports success, and a read-back out of the cache then compares
+# the image with itself.
+put() {
+    udevadm settle 2>/dev/null || sleep 1
+    dd if="$1" of="$2" bs=4M oflag=direct conv=fsync status=progress
+    sync
+    blockdev --flushbufs "$2"
+    if dd if="$2" bs=4M iflag=direct status=none | cmp -n "$(stat -c %s "$1")" "$1" - ; then
+        echo "$2: written and read back from the card"
+    else
+        echo "$2 does not read back as $1: the card or its reader lost the write" >&2
+        exit 1
+    fi
+}
+
 mb_of() {   # the megabytes a file needs, rounded up; $2 = the least
     local n=$2
     if [ -n "$1" ]; then
@@ -87,8 +105,8 @@ SF
     for n in 3 4; do [ -b "$(part $n)" ] || { echo "no $(part $n) after partitioning" >&2; exit 1; }; done
     dd if=/dev/zero of="$(part 3)" bs=1M count=1 conv=fsync status=none
     dd if=/dev/zero of="$(part 4)" bs=512 count=2048 conv=fsync status=none
-    [ -z "$CD" ]    || dd if="$CD"    of="$(part 3)" bs=4M conv=fsync status=progress
-    [ -z "$NVRAM" ] || dd if="$NVRAM" of="$(part 4)" bs=512 conv=fsync status=none
+    [ -z "$CD" ]    || put "$CD" "$(part 3)"
+    [ -z "$NVRAM" ] || put "$NVRAM" "$(part 4)"
     sync
     echo "done:"
     sfdisk -l "$DEV" | sed -n '/^Device/,$p'
@@ -122,10 +140,10 @@ for n in 1 2 3 4; do [ -b "$(part $n)" ] || { echo "no $(part $n) after partitio
 # old file systems' first megabyte, then the images
 for n in 1 2 3; do dd if=/dev/zero of="$(part $n)" bs=1M count=1 conv=fsync status=none; done
 dd if=/dev/zero of="$(part 4)" bs=512 count=2048 conv=fsync status=none
-[ -z "$DISK" ]  || dd if="$DISK"  of="$(part 1)" bs=4M conv=fsync status=progress
-[ -z "$DISK2" ] || dd if="$DISK2" of="$(part 2)" bs=4M conv=fsync status=progress
-[ -z "$CD" ]    || dd if="$CD"    of="$(part 3)" bs=4M conv=fsync status=progress
-[ -z "$NVRAM" ] || dd if="$NVRAM" of="$(part 4)" bs=512 conv=fsync status=none
+[ -z "$DISK" ]  || put "$DISK"  "$(part 1)"
+[ -z "$DISK2" ] || put "$DISK2" "$(part 2)"
+[ -z "$CD" ]    || put "$CD"    "$(part 3)"
+[ -z "$NVRAM" ] || put "$NVRAM" "$(part 4)"
 sync
 echo "done:"
 sfdisk -l "$DEV" | sed -n '/^Device/,$p'
