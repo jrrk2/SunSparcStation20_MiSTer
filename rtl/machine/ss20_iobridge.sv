@@ -155,10 +155,13 @@ module ss20_iobridge
     return b;
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
+  // (each slave's beat made whole and then assigned, as in ss20_mbus)
+  iobus_pkg::iob_req_t io_c;
   always_comb begin
     for (int k = 0; k < NS; k++) begin
-      io_o[k] = beat_q;
-      io_o[k].req = req_q[k];
+      io_c = beat_q;
+      io_c.req = req_q[k];
+      io_o[k] = io_c;
     end
   end
 `ifndef SYNTHESIS

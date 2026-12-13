@@ -22,11 +22,23 @@ module ram_sdp_bit #(
   output logic [31:0]   rdata
 );
 
+`ifdef RAM_SDP_BIT_SPLIT
+  // The same memory as 32 one-bit columns, each written whole: for a
+  // synthesis that takes no write of part of a word (synthgui's mapper).
+  for (genvar b = 0; b < 32; b++) begin : g_col
+    logic mem [0:2**AW-1];
+    always_ff @(posedge clk) begin
+      if (we && waddr[4:0] == 5'(b)) mem[waddr[AW+4:5]] <= wbit;
+      rdata[b] <= mem[raddr];
+    end
+  end
+`else
   logic [31:0][0:0] mem [0:2**AW-1];
 
   always_ff @(posedge clk) begin
     if (we) mem[waddr[AW+4:5]][waddr[4:0]] <= wbit;
     rdata <= mem[raddr];
   end
+`endif
 
 endmodule

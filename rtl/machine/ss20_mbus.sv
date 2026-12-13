@@ -111,11 +111,15 @@ module ss20_mbus
 
   // the answer goes to the owner; the data goes to everyone (a master reads
   // it only with its ack), which saves gating 64 bits per master
+  // (each master's answer made whole and then assigned: a synthesis that
+  // takes no write of one field of an array's element takes this)
+  mem_rsp_t rsp_c;
   always_comb
     for (int m = 0; m < NM; m++) begin
-      rsp_o[m] = '0;
-      rsp_o[m].rdata = rsp_i.rdata;
-      if (own == MW'(m)) begin rsp_o[m].ack = rsp_i.ack; rsp_o[m].err = rsp_i.err; end
+      rsp_c = '0;
+      rsp_c.rdata = rsp_i.rdata;
+      if (own == MW'(m)) begin rsp_c.ack = rsp_i.ack; rsp_c.err = rsp_i.err; end
+      rsp_o[m] = rsp_c;
     end
 
   // the owner's request's last ack

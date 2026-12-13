@@ -279,8 +279,8 @@ module sun_kbd #(
   logic        ralt_down, altgr_sent;
   logic [10:0] chord;                   // F key i went down as an L-key
 
-  // an event is decoded in one cycle into up to three queue bytes
-  logic [7:0] ob [3];
+  // an event is decoded in one cycle into up to two queue bytes
+  logic [7:0] ob [2];
   logic [1:0] ob_n, ob_i;
   logic       ev_busy, ev_push;
 
@@ -495,7 +495,7 @@ module sun_kbd #(
     q_din  = 8'h00;
     if (ev_push) begin
       q_push = 1'b1;
-      q_din  = ob[ob_i];
+      q_din  = ob[ob_i[0]];
     end else if (rep_busy && !tx_byte_valid_i && !q_full && rep_push) begin
       q_push = 1'b1;
       q_din  = rep_byte;

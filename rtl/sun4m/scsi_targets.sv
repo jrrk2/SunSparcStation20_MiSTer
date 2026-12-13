@@ -592,6 +592,11 @@ module scsi_targets #(
     int          tl_v;
     int          si_v;
     int          w_v;
+    /* verilator lint_off UNUSEDSIGNAL */   // (ent_o[1:0]: the word within the entry)
+    logic [8:0]  ent_o;                       // the track table's word - 4
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [6:0]  ent_i;                       // its entry
+    logic [9:0]  tg_o;                        // READ TOC: the byte past the header
     int          f_v, fld_v, d_v;
     logic        tick_v, inc_v, dec_v;
     logic        pstart_v, pstop_v, tocgen_v, playti_v, subch_v;
@@ -1348,7 +1353,7 @@ module scsi_targets #(
             else if (j_v == 2 || j_v == 3)
               b_v = 8'h01;
             else if (j_v >= 4) begin
-              k_v = (j_v - 4) % 8;
+              k_v = int'(3'(gen_i - 8'd4));         // (j - 4) % 8, j >= 4: no signed division
               if (gen == G_TOCAA || (gen == G_TOC0 && j_v >= 12)) begin
                 // the lead-out
                 case (k_v)
@@ -1411,8 +1416,11 @@ module scsi_targets #(
                 default: b_v = tg_fmt1 ? 8'h01 : toc_last;
               endcase
             end else begin
-              f_v = (int'(tg_i) - 4) % 8;
-              d_v = (int'(tg_i) - 4) / 8;
+              // (i - 4) % 8 and (i - 4) / 8 for i >= 4, as bits (a signed
+              // division of an int, which a mapper may build whole)
+              tg_o = tg_i - 10'd4;
+              f_v = int'(tg_o[2:0]);
+              d_v = int'(tg_o[9:3]);
               case (f_v)
                 1:       fld_v = 0;                 // ADR/control
                 2:       fld_v = 1;                 // track
@@ -1798,6 +1806,8 @@ module scsi_targets #(
     ent_we <= 1'b0;
     if (sd_buff_wr_i[2] && h_kind == 2'd2) begin
       w_v = int'(sd_buff_addr_i);
+      ent_o = sd_buff_addr_i[8:0] - 9'd4;
+      ent_i = ent_o[8:2];
       if (w_v == 0) begin
         toc_first <= sd_buff_dout_i[7:0];
         toc_last  <= sd_buff_dout_i[15:8];
@@ -1811,10 +1821,12 @@ module scsi_targets #(
           2'd0: ent_ctl <= sd_buff_dout_i[7:0];
           2'd2: ent_hi  <= sd_buff_dout_i[15:8];
           2'd3: begin
+            // the entry's index, (w - 4) / 4: w is 4..403 here, so a shift
+            // (a division of a signed int, which a mapper may build whole)
             ent_we <= 1'b1;
-            ent_wa <= 7'((w_v - 4) / 4);
+            ent_wa <= ent_i;
             ent_wd <= {ent_ctl, ent_hi, sd_buff_dout_i[7:0], sd_buff_dout_i[15:8]};
-            if ((w_v - 4) / 4 + 1 == int'(toc_n))
+            if ({1'b0, ent_i} + 8'd1 == {1'b0, toc_n})
               toc_lead <= {ent_hi, sd_buff_dout_i[7:0], sd_buff_dout_i[15:8]};
           end
           default: ;

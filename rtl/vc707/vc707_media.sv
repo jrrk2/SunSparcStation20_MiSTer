@@ -180,8 +180,14 @@ module vc707_media #(
     end else if (ms == M_MBRWAIT && c_rdv) begin
       if (bidx >= 10'd446 && bidx < 10'd510) begin
         if (pt_off[3:0] == 4'd4) p_type[pt_off[5:4]] <= c_rd;
-        if (pt_off[3:2] == 2'd2) p_start[pt_off[5:4]][8*pt_off[1:0] +: 8] <= c_rd;
-        if (pt_off[3:2] == 2'd3) p_size[pt_off[5:4]][8*pt_off[1:0] +: 8]  <= c_rd;
+        // (entry and byte by comparison, each a write of fixed bits: the
+        // open flow's mapper takes no other write of part of an element)
+        for (int k = 0; k < 4; k++)
+          for (int b = 0; b < 4; b++)
+            if (pt_off[5:4] == 2'(k) && pt_off[1:0] == 2'(b)) begin
+              if (pt_off[3:2] == 2'd2) p_start[k][8*b +: 8] <= c_rd;
+              if (pt_off[3:2] == 2'd3) p_size[k][8*b +: 8]  <= c_rd;
+            end
       end
       if (bidx == 10'd510) sig[0] <= c_rd == 8'h55;
       if (bidx == 10'd511) sig[1] <= c_rd == 8'hAA;
