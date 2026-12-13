@@ -110,7 +110,9 @@ srcs.append(os.path.join(root, 'vc707', 'ss20_vc707.sv'))
 # the DDR3 core: a copy, with the PLL's COMPENSATION stated (nextpnr
 # configures a PLLE2_ADV only with "INTERNAL"; the generator leaves it out)
 ld = os.path.join(out, 'litedram')
-os.makedirs(ld, exist_ok=True)
+if os.path.isdir(ld):
+    shutil.rmtree(ld)                   # (nothing left from another core)
+os.makedirs(ld)
 core = os.path.join(args.litedram, 'litedram_core.v')
 if not os.path.exists(core):
     sys.exit('no %s: generate the core (vc707/litedram/gen.sh) or name its directory with --litedram' % core)
